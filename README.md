@@ -1,8 +1,9 @@
 # Subscription quota for OpenCode
 
-**Quota left** appears at the bottom of the web and desktop sidebar. Expand it to
-see the time until each reset and the percentage remaining. Collapse it to
-show only the lowest remaining percentage and its provider.
+**Quota left** starts collapsed at the bottom of the web and desktop sidebar.
+It shows the lowest remaining percentage for the current conversation’s provider.
+Expand it to see all allowances and reset times, with that provider first.
+Outside a conversation, the summary shows the lowest percentage across providers.
 
 ## Local setup
 

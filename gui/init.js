@@ -50,11 +50,21 @@ function lowest(rows) {
   return best
 }
 
+function providerName(session) {
+  if (!session) return null
+  const id = session.providerId || session.usageProviderId
+  if (id === "openai") return "ChatGPT"
+  if (id === "google-ai-plan") return "Gemini"
+  if (id === "mistral") return "Mistral"
+  return null
+}
+
 module.exports = plugin.defineWindow(ctx => {
   const server = ctx.GetService("Server")
+  const sessions = ctx.GetService("Sessions")
   const changed = ctx.CreateSignal()
   let current = null
-  let expanded = true
+  let expanded = false
 
   function refresh(state, manual) {
     if (state.pending || current !== state) return
@@ -91,10 +101,17 @@ module.exports = plugin.defineWindow(ctx => {
   }, 60000)
 
   function panel(state) {
-    const best = lowest(state.rows)
+    const session = sessions.Routed()
+    const name = providerName(session)
+    const focused = name ? state.rows.filter(row => row.label.startsWith(name)) : []
     const toggle = () => { expanded = !expanded; changed.Fire() }
     const header = [ui.text("Quota left", { size: 12, weight: "medium", color: "text-strong", grow: 1 })]
-    if (!expanded && best) header.push(ui.text(best.label + " " + percent(best.remaining), muted))
+    if (!expanded) {
+      const best = lowest(session ? focused : state.rows)
+      if (best) header.push(ui.text(best.label + " " + percent(best.remaining), muted))
+      else if (!state.rows.length) header.push(ui.text(state.pending ? "Checking quotas…" : "Unavailable", muted))
+      else if (name) header.push(ui.text(name + " —", { ...muted, help: focused[0]?.status || "Unavailable" }))
+    }
     header.push(ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 13, color: "icon-weak" }))
     const title = ui.row({ ...button, key: "toggle", grow: 1, minW: 0, gap: 5,
       label: expanded ? "Collapse quotas" : "Expand quotas", onPress: toggle }, header)
@@ -105,7 +122,10 @@ module.exports = plugin.defineWindow(ctx => {
     ])]
     const children = [ui.row({ w: "full", align: "center" }, controls)]
     if (expanded) {
-      const body = state.rows.map(quotaRow)
+      const rows = focused.length
+        ? focused.concat(state.rows.filter(row => !row.label.startsWith(name)))
+        : state.rows
+      const body = rows.map(quotaRow)
       if (!body.length) body.push(ui.text(state.pending ? "Checking quotas…" : "Quota unavailable", muted))
       children.push(ui.col({ w: "full", gap: 9, px: 6, pb: 6 }, body))
     }
