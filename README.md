@@ -1,9 +1,18 @@
 # Subscription quota for OpenCode
 
-**Quota left** starts collapsed at the bottom of the web and desktop sidebar.
+**Quota left** starts collapsed at the bottom of the left sidebar in Web and Desktop.
 It shows the lowest remaining percentage for the current conversation’s provider.
 Expand it to see all allowances and reset times, with that provider first.
 Outside a conversation, the summary shows the lowest percentage across providers.
+
+In a conversation, choose **+ → Quota** in the right sidebar or use **Open quota
+details** in the expanded left sidebar. Refreshing either view updates both.
+The **Quota** tab shows when each allowance resets and when the
+plugin last checked. Hover over a reset time to see the time zone.
+
+For weekly and five-hour limits, **May run out early** means the percentage of
+quota left was at least one percentage point below the percentage of time left
+at the last check. This assumes steady use. Monthly budgets have no pacing hint.
 
 ## Local setup
 

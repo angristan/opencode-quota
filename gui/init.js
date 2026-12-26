@@ -21,7 +21,11 @@ function resetTime(reset) {
   return (hours ? hours + "h " : "") + (mins % 60) + "m"
 }
 
-function quotaRow(row) {
+function toneFor(remaining) {
+  return remaining <= 10 ? "danger" : remaining <= 25 ? "warning" : "accent"
+}
+
+function quotaRow(row, dates) {
   const cells = [ui.text(row.label, {
     size: 12, color: "text-base", minW: 0, grow: 1, shrink: true, truncate: true,
   })]
@@ -30,8 +34,8 @@ function quotaRow(row) {
     cells.push(ui.text(row.status, muted))
     return ui.row(line, cells)
   }
-  const tone = row.remaining <= 10 ? "danger" : row.remaining <= 25 ? "warning" : "accent"
-  if (row.reset) cells.push(ui.text(resetTime(row.reset), { ...muted, help: "Time until reset" }))
+  const tone = toneFor(row.remaining)
+  if (row.reset) cells.push(ui.text(resetTime(row.reset), { ...muted, help: dates.Date(row.reset, "monthDayTimeZone") }))
   cells.push(ui.text(percent(row.remaining), {
     size: 12, weight: "medium", color: tone === "accent" ? "text-strong" : "status-" + tone,
   }))
@@ -59,9 +63,71 @@ function providerName(session) {
   return null
 }
 
+// Compare the most recent snapshot to even consumption over a fixed window.
+// Monthly budgets expose an end date but don't tell us when the period began.
+function pace(row, checked) {
+  const week = row.label === "ChatGPT weekly" || row.label === "Mistral Vibe week"
+  const short = row.label === "ChatGPT 5h" || row.label === "Mistral Vibe 5h"
+  if ((!week && !short) || !checked || !row.reset || row.reset <= Date.now() || row.remaining === 0) return null
+  const left = (row.reset - checked) / ((week ? 168 : 5) * 3600000)
+  if (left <= 0 || left > 1) return null
+  const delta = row.remaining - left * 100
+  const label = delta <= -1 ? "May run out early" : "On track"
+  return ui.text(label + " · " + Math.round(left * 100) + "% of time left", {
+    ...muted, wrap: true, color: delta <= -1 ? "status-warning" : "text-muted",
+    help: "Compares the percentage left with the time left in this window at the last check.",
+  })
+}
+
+function resetLabel(reset, dates, shared) {
+  const remaining = resetTime(reset)
+  const countdown = remaining === "Reset due" ? remaining
+    : (shared ? "All reset in " : "Resets in ") + remaining
+  return ui.text(countdown + " · " + dates.Date(reset, "monthDayTime"), {
+    ...muted, wrap: true, help: dates.Date(reset, "monthDayTimeZone"),
+  })
+}
+
+function detailRow(row, name, checked, dates, sharedReset) {
+  const suffix = row.label.slice(name.length).trim()
+  const label = name === "Gemini" ? "Monthly" : suffix === "weekly" ? "Weekly" : suffix || "Plan"
+  if (row.status) {
+    const prefix = name === "Mistral" && suffix ? label + ": " : ""
+    return ui.text(prefix + row.status, { ...muted, wrap: true })
+  }
+  const tone = toneFor(row.remaining)
+  const content = [
+    ui.row({ w: "full", align: "center", gap: 6 }, [
+      ui.text(label, { grow: 1, size: 13, color: "text-base" }),
+      ui.text(percent(row.remaining) + " left", {
+        size: 13, weight: "medium", color: tone === "accent" ? "text-strong" : "status-" + tone,
+      }),
+    ]),
+    ui.progressBar({ value: row.remaining, tone, height: 6, w: "full" }),
+  ]
+  if (row.reset && !sharedReset) content.push(resetLabel(row.reset, dates, false))
+  const comparison = pace(row, checked)
+  if (comparison) content.push(comparison)
+  return ui.col({ w: "full", gap: 6 }, content)
+}
+
+function providerSection(name, rows, active, checked, dates) {
+  const title = name === "Gemini" ? "Gemini Ultra" : name
+  const heading = [ui.text(title, { size: 14, weight: "medium", color: "text-strong", grow: 1 })]
+  if (active) heading.push(ui.text("Current chat", { ...muted, color: "text-interactive" }))
+  const sharedReset = rows.length > 1 && rows[0].reset && rows.every(row => row.reset === rows[0].reset)
+  return ui.col({ key: name, w: "full", gap: 13 }, [
+    ui.row({ w: "full", align: "center" }, heading),
+    ...rows.map(row => detailRow(row, name, checked, dates, sharedReset)),
+    sharedReset ? resetLabel(rows[0].reset, dates, true) : null,
+  ])
+}
+
 module.exports = plugin.defineWindow(ctx => {
   const server = ctx.GetService("Server")
   const sessions = ctx.GetService("Sessions")
+  const layout = ctx.GetService("Layout")
+  const dates = ctx.GetService("I18n")
   const changed = ctx.CreateSignal()
   let current = null
   let expanded = false
@@ -75,8 +141,10 @@ module.exports = plugin.defineWindow(ctx => {
         const res = await server.RpcAsync("local-quota", "summary", { refresh: manual }, { server: state.server })
         const result = res.ok && res.json && res.json.output
         state.rows = result && Array.isArray(result.rows) ? result.rows : []
+        state.checked = state.rows.length ? result.checked : null
       } catch {
         state.rows = []
+        state.checked = null
       }
       state.pending = false
       if (current === state) changed.Fire()
@@ -100,7 +168,14 @@ module.exports = plugin.defineWindow(ctx => {
     }
   }, 60000)
 
-  function panel(state) {
+  function refreshButton(state) {
+    return ui.row({ ...button, key: "refresh", label: "Refresh quotas", help: "Refresh quotas",
+      onPress: () => { refresh(state, true); changed.Fire() } }, [
+      ui.icon("refresh", { size: 14, color: state.pending ? "text-interactive" : "icon-weak" }),
+    ])
+  }
+
+  function sidebar(state) {
     const session = sessions.Routed()
     const name = providerName(session)
     const focused = name ? state.rows.filter(row => row.label.startsWith(name)) : []
@@ -115,17 +190,17 @@ module.exports = plugin.defineWindow(ctx => {
     header.push(ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 13, color: "icon-weak" }))
     const title = ui.row({ ...button, key: "toggle", grow: 1, minW: 0, gap: 5,
       label: expanded ? "Collapse quotas" : "Expand quotas", onPress: toggle }, header)
-    const reload = () => { refresh(state, true); changed.Fire() }
-    const controls = [title, ui.row({ ...button, key: "refresh", onPress: reload,
-      label: "Refresh quotas", help: "Refresh quotas" }, [
-      ui.icon("refresh", { size: 14, color: state.pending ? "text-interactive" : "icon-weak" }),
-    ])]
+    const controls = [title]
+    if (expanded && session) controls.push(ui.row({ ...button, key: "details",
+      label: "Open quota details", help: "Open in right sidebar", onPress: () => layout.OpenPanel("details") },
+      [ui.icon("layout-right", { size: 14, color: "icon-weak" })]))
+    controls.push(refreshButton(state))
     const children = [ui.row({ w: "full", align: "center" }, controls)]
     if (expanded) {
       const rows = focused.length
         ? focused.concat(state.rows.filter(row => !row.label.startsWith(name)))
         : state.rows
-      const body = rows.map(quotaRow)
+      const body = rows.map(row => quotaRow(row, dates))
       if (!body.length) body.push(ui.text(state.pending ? "Checking quotas…" : "Quota unavailable", muted))
       children.push(ui.col({ w: "full", gap: 9, px: 6, pb: 6 }, body))
     }
@@ -134,6 +209,38 @@ module.exports = plugin.defineWindow(ctx => {
 
   ctx.AddSlot({
     id: "quotas", at: "sidebar.footer",
-    render(_, props) { return panel(stateFor(props.server)) },
+    render(_, props) { return sidebar(stateFor(props.server)) },
+  })
+
+  ctx.AddPanel({
+    id: "details", title: "Quota", icon: "window-analytics", pane: "side",
+    description: "Subscription allowances and reset times",
+    mobile: { title: "Quota", kind: "menu", order: 65, icon: "window-analytics" },
+    render(_, props) {
+      const session = sessions.Routed()
+      if (!session || session.id !== props.sessionId) return null
+      const state = stateFor(session.serverId)
+      const active = providerName(session)
+      const providers = ["ChatGPT", "Gemini", "Mistral"]
+      const order = active ? [active, ...providers.filter(name => name !== active)] : providers
+      const minutes = Math.max(0, Math.floor((Date.now() - state.checked) / 60000))
+      const updated = state.pending ? "Checking quotas…" : !state.checked ? "Quota unavailable"
+        : minutes === 0 ? "Checked just now" : "Checked " + minutes + " min ago"
+      const sections = []
+      for (const name of order) {
+        const rows = state.rows.filter(row => row.label.startsWith(name))
+        if (!rows.length) continue
+        if (sections.length) sections.push(ui.box({ w: "full", h: 1, fill: "border-weak" }))
+        sections.push(providerSection(name, rows, name === active, state.checked, dates))
+      }
+      return ui.col({ key: "quota-details", w: "full", h: "full", px: 16, pt: 10, gap: 12 }, [
+        ui.row({ align: "center", w: "full" }, [
+          ui.text(updated, { ...muted, grow: 1 }), refreshButton(state),
+        ]),
+        ui.col({ key: "quota-scroll", w: "full", grow: 1, minH: 0, scrollY: true }, [
+          ui.col({ w: "full", gap: 18, pb: 18 }, sections),
+        ]),
+      ])
+    },
   })
 })

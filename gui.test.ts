@@ -3,23 +3,26 @@ import { runInNewContext } from "node:vm"
 
 const source = await Bun.file(import.meta.dir + "/gui/init.js").text()
 
-async function windowFixture(plan?: object[]) {
+async function windowFixture(plan?: object[], checked = Date.now()) {
   const ui = {
     text: (text, props) => ({ text, ...props }),
     icon: (icon, props) => ({ icon, ...props }),
     progressBar: props => props,
+    box: props => props,
     row: (props, children) => ({ ...props, children }),
     col: (props, children) => ({ ...props, children }),
   }
   const module = { exports: null as any }
-  let sidebar, tick, pending
-  let session: { providerId?: string; usageProviderId?: string } | null = null
+  let sidebar, panel, tick, pending
+  let session: { id: string; serverId: string; providerId?: string; usageProviderId?: string } | null = null
+  const opened = []
+  let offline = false
   const calls = []
   const rows = [
     ...(plan ?? [{ label: "ChatGPT", status: "Codex login required" }]),
-    { label: "Gemini Ultra", remaining: 0.3 },
-    { label: "Mistral Vibe", remaining: 0 },
-    { label: "Mistral API", remaining: 72 },
+    { label: "Gemini Ultra", remaining: 0.3, reset: checked + 86400000 },
+    { label: "Mistral Vibe", remaining: 0, reset: checked + 48 * 3600000 },
+    { label: "Mistral API", remaining: 72, reset: checked + 48 * 3600000 },
   ]
   runInNewContext(source, {
     module, require: name => name === "@opencode/ui" ? ui : { defineWindow: fn => fn },
@@ -27,26 +30,42 @@ async function windowFixture(plan?: object[]) {
     setInterval: fn => { tick = fn },
   })
   module.exports({
-    GetService: name => name === "Sessions" ? { Routed: () => session } : ({ RpcAsync: async (id, method, input, options) => {
-      calls.push([id, method, input.refresh, options.server])
-      return { ok: true, json: { output: { rows } } }
-    } }),
+    GetService: name => ({
+      Sessions: { Routed: () => session },
+      Layout: { OpenPanel: id => opened.push(id) },
+      I18n: { Date: (ms, style) => `${style}:${ms}` },
+      Server: { RpcAsync: async (id, method, input, options) => {
+        calls.push([id, method, input.refresh, options.server])
+        if (offline) throw new Error("offline")
+        return { ok: true, json: { output: { checked, rows } } }
+      } },
+    })[name],
     AddSlot: spec => {
       expect(spec.at).toBe("sidebar.footer")
       expect(sidebar).toBeUndefined()
       sidebar = spec
+    },
+    AddPanel: spec => {
+      expect(spec.pane).toBe("side")
+      expect(spec.title).toBe("Quota")
+      expect(panel).toBeUndefined()
+      panel = spec
     },
     CreateSignal: () => ({ Fire() {} }),
   })
   const render = (server = "mini") => sidebar.render({}, { server })
   expect(JSON.stringify(render())).toContain("Checking quotas")
   await pending
-  return { render, calls, tick, finish: () => pending,
-    route: (providerId: string, usageProviderId?: string) => { session = { providerId, usageProviderId } },
+  return { render, calls, tick, opened, finish: () => pending,
+    details: (sessionId = "chat") => panel.render({}, { sessionId }),
+    fail: () => { offline = true },
+    route: (providerId: string, usageProviderId?: string, serverId = "mini") => {
+      session = { id: "chat", serverId, providerId, usageProviderId }
+    },
   }
 }
 
-test("only the sidebar registers, with collapse and manual refresh", async () => {
+test("the left sidebar starts collapsed and supports manual refresh", async () => {
   const { render, calls, tick, finish } = await windowFixture()
   const [toggle, reload] = render().children[0].children
   expect(render().children.length).toBe(1)
@@ -115,5 +134,68 @@ test("missing or unsupported quotas never substitute another provider in a conve
   route("openai")
   expect(JSON.stringify(render())).toContain("ChatGPT —")
   route("other", "mistral")
+  expect(JSON.stringify(render())).not.toContain("%")
+})
+
+test("the left shortcut opens the right panel and both share the local request", async () => {
+  const { render, details, opened, route, finish, calls } = await windowFixture()
+  expect(details()).toBeNull()
+  route("mistral", undefined, "local")
+  expect(details("previous")).toBeNull()
+  const left = () => render("sidecar").children[0].children
+  left()[0].onPress()
+  const shortcut = left().find(item => item.label === "Open quota details")
+  shortcut.onPress()
+  expect(opened).toEqual(["details"])
+  expect(JSON.stringify(details())).toContain("Checking quotas")
+  await finish()
+  const panel = JSON.stringify(details())
+  expect(panel).toContain("Checked just now")
+  expect(panel.indexOf("Mistral")).toBeLessThan(panel.indexOf("Current chat"))
+  expect(panel.indexOf("Current chat")).toBeLessThan(panel.indexOf("ChatGPT"))
+  expect(panel).toContain("Codex login required")
+  expect(panel).toContain("72% left")
+  expect(panel).toContain("<1% left")
+  expect(panel.match(/All reset in 2d 0h/g)).toHaveLength(1)
+  expect(panel).not.toContain("of time left")
+  expect(calls.map(c => c[3])).toEqual(["mini", "local"])
+  details().children[0].children[1].onPress()
+  left().at(-1).onPress()
+  await finish()
+  expect(calls.map(c => c[2])).toEqual([false, false, true])
+})
+
+test("pacing uses the check time and only known, unexpired windows", async () => {
+  const checked = Date.now() - 3 * 60000
+  const hour = 3600000
+  const { route, details } = await windowFixture([
+    { label: "ChatGPT weekly", remaining: 20, reset: checked + 84 * hour },
+    { label: "ChatGPT 5h", remaining: 60, reset: checked + 3 * hour },
+    { label: "Mistral Vibe 5h", remaining: 20, reset: checked + 6 * hour },
+    { label: "Mistral Vibe week", remaining: 20, reset: checked - hour },
+    { label: "Mistral API", status: "No quota data" },
+  ], checked)
+  route("openai")
+  const panel = JSON.stringify(details())
+  expect(panel).toContain("Checked 3 min ago")
+  expect(panel).toContain("May run out early · 50% of time left")
+  expect(panel).toContain("On track · 60% of time left")
+  expect(panel.match(/of time left/g)).toHaveLength(2)
+  expect(panel).toContain("Reset due")
+  expect(panel).toContain("API: No quota data")
+  expect(panel).toContain(`monthDayTime:${checked + 84 * hour}`)
+  expect(panel).toContain(`monthDayTimeZone:${checked + 84 * hour}`)
+  expect(panel).toContain('"tone":"warning"')
+  expect(panel).toContain('"tone":"danger"')
+})
+
+test("a failed refresh clears percentages and check time in both views", async () => {
+  const { route, details, render, fail, finish } = await windowFixture()
+  route("google-ai-plan")
+  fail()
+  details().children[0].children[1].onPress()
+  await finish()
+  expect(JSON.stringify(details())).toContain("Quota unavailable")
+  expect(JSON.stringify(details())).not.toContain("Checked")
   expect(JSON.stringify(render())).not.toContain("%")
 })
