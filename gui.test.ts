@@ -98,13 +98,14 @@ test("the header and right panel share scheduled and manual refreshes", async ()
   expect(details("previous")).toBeNull()
   expect(badge().children[1].text).toBe("0%")
   const icons = nodes(details()).map(item => item.icon).filter(icon => icon?.startsWith("quota-"))
-  expect(icons).toEqual(["quota-mistral", "quota-mistral", "quota-openai", "quota-google-ai-plan"])
-  expect(texts(details())).toContain("Current provider")
+  expect(icons).toEqual(["quota-mistral", "quota-openai", "quota-google-ai-plan"])
+  expect(texts(details())).not.toContain("Current provider")
+  expect(nodes(details()).find(item => item.label?.startsWith("Collapse Mistral Vibe")).help).toContain("Current provider")
   expect(texts(details())).toContain("Limit reached")
   expect(texts(details())).toContain("Codex login required")
   expect(texts(details())).toContain("72%")
   expect(texts(details())).toContain("<1%")
-  expect(texts(details())).toContain("2d 0h")
+  expect(texts(details())).toContain("Resets in 2d 0h")
   press(details(), "Refresh quotas")
   press(details(), "Refresh quotas")
   await finish()
@@ -242,7 +243,11 @@ test("compact headers keep the clickable slashes and accessible percentage", asy
 
 test("the header, chart and Quota tab use the neutral theme", async () => {
   const checked = Date.now()
-  const history = [{ checked: checked - 3600000, remaining: 15 }, { checked, remaining: 9 }]
+  const history = [
+    { checked: checked - 3600000, remaining: 15 },
+    { checked: checked - 1800000, remaining: 12 },
+    { checked, remaining: 9 },
+  ]
   const { route, badge, details } = await windowFixture([
     { label: "ChatGPT weekly", remaining: 9, reset: checked + 86400000, history },
   ], checked)
@@ -259,7 +264,7 @@ test("narrow panes keep reset details and changing providers restores the defaul
   const { route, details, calls } = await windowFixture()
   const narrow = () => details("chat", 260)
   route("mistral")
-  expect(texts(narrow()).filter(text => text === "Resets in 2d 0h")).toHaveLength(2)
+  expect(texts(narrow()).filter(text => text === "Resets in 2d 0h")).toHaveLength(1)
   expect(texts(narrow())).toContain("Resets in 1d 0h")
   press(narrow(), "Expand Mistral API")
   expect(texts(narrow())).toContain("36 pts/day")
@@ -267,6 +272,33 @@ test("narrow panes keep reset details and changing providers restores the defaul
   expect(texts(narrow())).not.toContain("36 pts/day")
   expect(nodes(narrow()).some(item => item.label?.startsWith("Collapse Gemini Ultra"))).toBe(true)
   expect(calls).toHaveLength(1)
+})
+
+test("Mistral shares only exact billing resets and keeps each window selectable", async () => {
+  const checked = Date.now()
+  const reset = checked + 2 * 86400000
+  const vibe = { label: "Mistral Vibe", remaining: 95, reset }
+  const api = { label: "Mistral API", remaining: 80, reset }
+  const short = { label: "Mistral Vibe 5h", remaining: 45, reset: checked + 3600000 }
+  const { route, details, tick, finish, replace } = await windowFixture([], checked, [vibe, api, short])
+  route("mistral")
+  const group = () => nodes(details()).find(item => item.key === "mistral-budgets")
+  expect(texts(group())).toEqual(["Mistral", "Resets in 2d 0h", "Vibe", "95%", "API", "80%"])
+  expect(texts(details())).toContain("Resets in 1h 0m")
+  press(details(), "Expand Mistral API")
+  expect(texts(group())).toContain("40 pts/day")
+  expect(texts(group())).toContain(`monthDayTime:${reset}`)
+  expect(texts(group()).filter(text => text.includes("2d 0h"))).toHaveLength(1)
+  replace([vibe, { ...api, reset: reset - 1000 }, short])
+  tick()
+  await finish()
+  expect(group()).toBeUndefined()
+  expect(texts(details())).toContain(`monthDayTime:${reset - 1000}`)
+  expect(texts(details())).toContain("2d 0h")
+  replace([{ ...vibe, reset: undefined }, { ...api, reset: undefined }])
+  tick()
+  await finish()
+  expect(group()).toBeUndefined()
 })
 
 test("two unnamed plan limits can be opened independently across refreshes", async () => {
@@ -300,7 +332,7 @@ test("header indicator clears old readings while switching servers", async () =>
   expect(calls.at(-1)[3]).toBe("local")
 })
 
-test("monthly projections require six hours of observations, chart covers actual samples", async () => {
+test("two readings show the change and support monthly projections after six hours without a chart", async () => {
   const checked = Date.now()
   const hour = 3600000
   for (const hours of [1, 6]) {
@@ -313,9 +345,8 @@ test("monthly projections require six hours of observations, chart covers actual
     expect(texts(details())).toContain("20 pts/day")
     expect(texts(details())).toContain("20 pts used")
     expect(texts(details())).toContain(`Last ${hours}h`)
-    const graph = nodes(details()).find(item => item.key === "history")
-    expect(graph.shapes[1].points).toHaveLength(2)
-    expect(graph.help).toContain("2 checks")
+    expect(nodes(details()).some(item => item.key === "history")).toBe(false)
+    expect(panel).toContain("2 checks")
     if (hours === 6) expect(panel).toContain(`Est. empty monthDayTime:${checked + 18 * hour}`)
     else expect(panel).not.toContain("Est. empty")
   }
@@ -353,11 +384,13 @@ test("the meter compares remaining quota to time left and history uses elapsed t
   route("openai")
   const panel = details()
   const meter = nodes(panel).find(item => item.key === "remaining")
-  expect(texts(panel)).toContain("50% of week left")
+  expect(texts(panel)).not.toContain("50% of week left")
+  expect(meter.help).toContain("50% of time left")
   const strokes = meter.shapes.filter(shape => shape.kind === "line")
   expect(strokes.filter(shape => shape.color === "icon-base")).toHaveLength(Math.round(strokes.length / 4))
   expect(meter.shapes.at(-1).points[1][0]).toBeCloseTo(meter.viewBox[0] / 2)
   const chart = nodes(panel).find(item => item.key === "history")
+  expect(texts(panel).filter(text => text.startsWith("time:"))).toEqual([`time:${checked - 4 * hour}`, `time:${checked}`])
   const [a, b, c] = chart.shapes[1].points
   expect((b[0] - a[0]) / (c[0] - a[0])).toBeCloseTo(0.25)
   expect(a[1]).toBeLessThan(c[1])
@@ -368,7 +401,7 @@ test("a tiny allowance stays visible and a flat history needs no graph", async (
   const checked = Date.now()
   const { route, details } = await windowFixture([], checked, [{
     label: "Gemini Ultra", remaining: 0.3, reset: checked + 86400000,
-    history: [{ checked: checked - 3600000, remaining: 0.3 }, { checked, remaining: 0.3 }],
+    history: [3600000, 1800000, 0].map(offset => ({ checked: checked - offset, remaining: 0.3 })),
   }])
   route("google-ai-plan")
   const panel = details("chat", 240)
@@ -399,17 +432,16 @@ test("a missing or failed selection never opens another allowance on refresh", a
   expect(nodes(details()).some(item => item.label?.startsWith("Collapse Mistral API"))).toBe(true)
 })
 
-test("a spent weekly quota keeps its time marker and uses the same precision on the chart", async () => {
+test("a spent weekly quota keeps its time marker and tooltip", async () => {
   const checked = Date.now()
   const { route, details } = await windowFixture([{
     label: "ChatGPT weekly", remaining: 0, reset: checked + 84 * 3600000,
     history: [{ checked: checked - 3600000, remaining: 99.96 }, { checked, remaining: 0 }],
   }], checked)
   route("openai")
-  expect(texts(details())).toContain("50% of week left")
+  expect(nodes(details()).find(item => item.key === "remaining").help).toContain("50% of time left")
   expect(texts(details())).toContain("Limit reached")
   expect(texts(details())).not.toContain("Budget")
-  expect(texts(details())).toContain(`time:${checked - 3600000} · 99%`)
   expect(nodes(details()).find(item => item.key === "remaining").shapes.at(-1).kind).toBe("polygon")
 })
 

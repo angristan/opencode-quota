@@ -127,13 +127,14 @@ function history(row, dates, width) {
     : minutes ? minutes + "m" : "<1m"
   const help = samples.length + " checks · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(last.checked, "monthDayTime")
   const summary = metric("Last " + duration, change, help)
+  if (samples.length < 3) return summary
   const values = samples.map(sample => sample.remaining)
   const low = Math.min(...values)
   const high = Math.max(...values)
   if (low === high) return summary
 
   // Keep the actual time between checks, including gaps while the client was closed.
-  const height = samples.length < 3 || high - low < 3 ? 26 : 48
+  const height = high - low < 3 ? 26 : 48
   const spanY = Math.max(5, high - low)
   const pointsXY = samples.map(sample => [
     3 + (width - 6) * (sample.checked - first.checked) / span,
@@ -147,8 +148,8 @@ function history(row, dates, width) {
       { kind: "circle", center: pointsXY[pointsXY.length - 1], radius: 2.5, fill: "icon-base" },
     ] }),
     ui.row({ w: "full", justify: "between" }, [
-      ui.text(dates.Date(first.checked, "time") + " · " + percent(first.remaining), micro),
-      ui.text(dates.Date(last.checked, "time") + " · " + percent(last.remaining), micro),
+      ui.text(dates.Date(first.checked, "time"), micro),
+      ui.text(dates.Date(last.checked, "time"), micro),
     ]),
   ])
 }
@@ -169,13 +170,13 @@ function meter(remaining, timeLeft, width) {
     const x = 3 + (width - 6) * timeLeft / 100
     shapes.push({ kind: "polygon", points: [[x - 3, 29], [x, 25], [x + 3, 29]], fill: "icon-base" })
   }
-  return ui.canvas({ key: "remaining", w: "full", h: 30, viewBox: [width, 30], shapes,
-    help: timeLeft == null ? "Remaining quota" : "Triangle: " + percent(timeLeft) + " of time left at the last check" })
+  const help = timeLeft == null ? "Remaining quota" : "Triangle: " + percent(timeLeft) + " of time left at the last check"
+  return ui.canvas({ key: "remaining", role: "img", label: help, help, w: "full", h: 30, viewBox: [width, 30], shapes })
 }
 
-function detail(row, checked, dates, width) {
+function detail(row, { checked, dates, width, shared }) {
   const { status, estimate, help, timeLeft, budget } = pace(row, checked, dates)
-  const time = resetTime(row.reset)
+  const time = shared ? "" : resetTime(row.reset)
   const message = estimate && width >= 255 ? "Est. empty " + estimate : status
   return ui.col({ w: "full", gap: 10, px: 6, pb: 14 }, [
     ui.row({ w: "full", gap: 6, align: "center" }, [
@@ -183,13 +184,7 @@ function detail(row, checked, dates, width) {
       ui.text("left", { ...line, color: "text-muted", grow: 1, noWrap: true }),
       message ? ui.text(message, { ...muted, color: "text-chrome", help, shrink: true, minW: 0, wrap: true, textAlign: "end" }) : null,
     ]),
-    ui.col({ w: "full", gap: 3 }, [
-      meter(row.remaining, timeLeft, width),
-      timeLeft == null ? null : ui.row({ gap: 5, align: "center" }, [
-        ui.canvas({ w: 8, h: 6, shapes: [{ kind: "polygon", points: [[1, 5], [4, 1], [7, 5]], fill: "icon-base" }] }),
-        ui.text(percent(timeLeft) + " of " + (windowLength(row.label) === 7 * day ? "week" : "window") + " left", micro),
-      ]),
-    ]),
+    meter(row.remaining, timeLeft, width),
     estimate && width < 255 ? metric("Est. empty", estimate, help) : null,
     metric(time && time !== "Reset due" ? "Resets in " + time : "Resets",
       row.reset ? dates.Date(row.reset, "monthDayTime") : "Unknown",
@@ -201,16 +196,31 @@ function detail(row, checked, dates, width) {
 
 const logos = { ChatGPT: "quota-openai", Gemini: "quota-google-ai-plan", Mistral: "quota-mistral" }
 
+function resetLabel(time) {
+  return !time ? "Reset unknown" : time === "Reset due" ? time : "Resets in " + time
+}
+
+function mistralGroup(reset, dates, children) {
+  return ui.col({ key: "mistral-budgets", w: "full" }, [
+    ui.row({ w: "full", px: 6, pt: 12, gap: 6, align: "center", help: dates.Date(reset, "monthDayTimeZone") }, [
+      ui.icon(logos.Mistral, { size: 18, color: "icon-base" }),
+      ui.text("Mistral", { ...line, weight: "medium", grow: 1 }),
+      ui.text(resetLabel(resetTime(reset)), { ...muted, tabular: true, shrink: true, minW: 0, wrap: true, textAlign: "end" }),
+    ]),
+    ...children,
+  ])
+}
+
 function allowance(row, name, number, current, open, panel, toggle) {
-  const { checked, dates, width } = panel
+  const { dates, width, shared } = panel
   const title = name === "Gemini" ? "Gemini Ultra" : name
   const suffix = name === "Gemini" ? "Monthly" : row.label.slice(name.length).trim()
   const period = number ? (suffix || "Plan") + " " + number : suffix === "weekly" ? "Weekly" : suffix
   const time = resetTime(row.reset)
   const exact = row.reset ? dates.Date(row.reset, "monthDayTimeZone") : ""
-  const narrow = width < 285
+  const narrow = !shared && width < 285
   const stacked = !open && width < 232
-  const identity = [
+  const identity = shared ? [ui.text(period, line)] : [
     ui.icon(logos[name], { size: 18, color: open ? "icon-base" : "icon-weak" }),
     ui.text(title, { ...line, weight: "medium", shrink: width < 186, minW: 0, truncate: true }),
     period && (!stacked || row.status) ? ui.text(period, { ...muted, shrink: true, minW: 0, truncate: true }) : null,
@@ -221,17 +231,16 @@ function allowance(row, name, number, current, open, panel, toggle) {
   ])
   const value = percent(row.remaining)
   const label = row.label + (number ? " " + number : "")
-  const countdown = !time ? "Reset unknown" : time === "Reset due" ? time : "Resets in " + time
+  const countdown = resetLabel(time)
   const summary = ui.col({
     role: "button", focusable: true, w: "full", py: 12, px: 6, gap: 8, radius: 6,
     hover: "surface-hover", press: "surface-press", onPress: toggle,
     label: (open ? "Collapse " : "Expand ") + label + ", " + value + " left, " + countdown + (current ? ", current provider" : ""),
-    help: exact ? "Resets " + exact : row.label,
+    help: (current ? "Current provider · " : "") + (exact ? "Resets " + exact : row.label),
   }, [
     ui.row({ w: "full", align: "center", gap: 6 }, [
       ...identity, ui.box({ grow: 1 }),
-      open && current && !narrow ? ui.text("Current provider", micro) : null,
-      !open && !narrow ? ui.text(time || "—", { ...muted, tabular: true, help: countdown }) : null,
+      !open && !shared && !narrow ? ui.text(time || "—", { ...muted, tabular: true, help: countdown }) : null,
       open ? null : ui.row({ w: 42, shrink: false, justify: "end" }, [
         ui.text(value, { ...line, weight: "medium", tabular: true, noWrap: true }),
       ]),
@@ -241,7 +250,7 @@ function allowance(row, name, number, current, open, panel, toggle) {
     !open && narrow ? ui.text((stacked && period ? period + " · " : "") + countdown,
       { ...muted, tabular: true, wrap: true, w: "full" }) : null,
   ])
-  return ui.col({ key: label, w: "full" }, [summary, open ? detail(row, checked, dates, width) : null])
+  return ui.col({ key: label, w: "full" }, [summary, open ? detail(row, panel) : null])
 }
 
 module.exports = plugin.defineWindow(ctx => {
@@ -373,11 +382,20 @@ module.exports = plugin.defineWindow(ctx => {
       for (const name of order) {
         const rows = state.rows.filter(row => row.label.startsWith(name))
         const ordered = name === active && primary ? [primary, ...rows.filter(row => row !== primary)] : rows
-        for (const row of ordered) {
+        const budgets = ordered.filter(row => row.label === "Mistral Vibe" || row.label === "Mistral API")
+        const shared = budgets.length === 2 && budgets[0].reset && budgets[0].reset === budgets[1].reset
+          && budgets.every(row => !row.status)
+        const renderRow = (row, layout) => {
           const matches = rows.filter(other => other.label === row.label)
           const number = matches.length > 1 ? matches.indexOf(row) + 1 : 0
+          return allowance(row, name, number, name === active, row === selected, layout, () => toggle(row, number))
+        }
+        for (const row of ordered) {
+          if (shared && row === budgets[1]) continue
           if (sections.length) sections.push(ui.box({ w: "full", h: 0.5, fill: "border-weak" }))
-          sections.push(allowance(row, name, number, name === active, row === selected, panel, () => toggle(row, number)))
+          sections.push(shared && row === budgets[0]
+            ? mistralGroup(row.reset, dates, budgets.map(item => renderRow(item, { ...panel, shared: true })))
+            : renderRow(row, panel))
         }
       }
       return ui.col({ key: "quota-details", w: "full", h: "full", pt: props.placement === "mobile" ? 0 : 6 }, [

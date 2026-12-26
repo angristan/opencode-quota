@@ -13,7 +13,9 @@ Each bright slash represents a share of the remaining quota. For weekly and
 five-hour limits, the triangle marks how much time is left in the window.
 If the slashes stop short of the triangle, you’ve used quota faster than an
 even pace. Click another allowance to see its details, or the open one to
-collapse it. Hover over the reset date for the time zone.
+collapse it. Hover over the meter for the percentage of time left, or over
+the reset date for the time zone. Mistral Vibe and API share a countdown
+when their reset times match.
 
 - **Budget** divides the remaining percentage points by the time until reset.
   It switches to an hourly rate during the last day and disappears in the last hour.
@@ -66,7 +68,8 @@ data after ten seconds. A cached response adds no chart points.
 Each chart shows up to 24 hours for one connection, allowance and reset
 period. The plugin saves the first reading in OpenCode’s local plugin storage,
 then samples at most once every 30 minutes. The chart includes the latest live
-reading and appears after the second check. Old samples are pruned on the next
+reading. The second check shows the change; the chart appears once there are
+at least three readings and the quota has changed. Old samples are pruned on the next
 successful read of that allowance, so disconnected accounts can retain data.
 The optional CLI reader has no stable connection ID and skips history.
 
