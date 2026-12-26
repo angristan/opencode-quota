@@ -1,15 +1,10 @@
 # Subscription quota for OpenCode
 
-**Quota left** starts collapsed at the bottom of the left sidebar in Web and Desktop.
-It shows the lowest remaining percentage for the current conversation’s provider.
-Expand it to see all allowances and reset times, with that provider first.
-Outside a conversation, the summary shows the lowest percentage across providers.
-
-The gauge and percentage before the context counter show the current
-provider’s remaining quota even with both sidebars closed. Compact headers
+In Web and Desktop, the gauge before the context counter shows the lowest
+remaining percentage for the current conversation’s provider. Compact headers
 show just the gauge. Hover for the allowance and reset time, or click to open
-**Quota**. You can also choose **+ → Quota** or use **Open quota details**
-in the expanded left sidebar. Refreshing any view updates them all.
+**Quota** in the right sidebar. You can also choose **+ → Quota** there.
+Refreshing the panel updates the header too.
 
 The Quota panel lists allowances by provider. It opens the current provider’s
 lowest remaining allowance by default. Click any row for its exact reset time,

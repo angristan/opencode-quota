@@ -22,14 +22,13 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
     text: (text, props) => ({ text, ...props }),
     metric: props => ({ kind: "metric", ...props }),
     icon: (icon, props) => ({ icon, ...props }),
-    progressBar: props => props,
     chart: props => props,
     box: (props, children) => ({ ...props, children }),
     row: (props, children) => ({ ...props, children }),
     col: (props, children) => ({ ...props, children }),
   }
   const module = { exports: null as any }
-  let sidebar, panel, indicator, tick, pending
+  let panel, indicator, tick, pending
   let session: { id: string; serverId: string; providerId?: string; usageProviderId?: string } | null = null
   const opened = []
   let offline = false
@@ -59,15 +58,10 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
       } },
     })[name],
     AddSlot: spec => {
-      if (spec.at === "session.header") {
-        expect(indicator).toBeUndefined()
-        expect(spec.order).toBe(9)
-        indicator = spec
-        return
-      }
-      expect(spec.at).toBe("sidebar.footer")
-      expect(sidebar).toBeUndefined()
-      sidebar = spec
+      expect(spec.at).toBe("session.header")
+      expect(indicator).toBeUndefined()
+      expect(spec.order).toBe(9)
+      indicator = spec
     },
     AddPanel: spec => {
       expect(spec.pane).toBe("side")
@@ -79,11 +73,13 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
     },
     CreateSignal: () => ({ Fire() {} }),
   })
-  const render = (server = "mini") => sidebar.render({}, { server })
-  expect(JSON.stringify(render())).toContain("Checking quotas")
+  const badge = (props = {}) => indicator.render({}, { sessionId: "chat", active: true, ...props })
+  session = { id: "chat", serverId: "mini", providerId: "openai" }
+  expect(badge().label).toContain("Checking quotas")
   await pending
-  return { render, calls, tick, opened, finish: () => pending,
-    badge: (props = {}) => indicator.render({}, { sessionId: "chat", active: true, ...props }),
+  session = null
+  return { calls, tick, opened, finish: () => pending,
+    badge,
     details: (sessionId = "chat", width = 440) => panel.render({}, { sessionId, width }),
     fail: () => { offline = true },
     route: (providerId: string, usageProviderId?: string, serverId = "mini") => {
@@ -92,107 +88,51 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
   }
 }
 
-test("the left sidebar starts collapsed and supports manual refresh", async () => {
-  const { render, calls, tick, finish } = await windowFixture()
-  const [toggle, reload] = render().children[0].children
-  expect(render().children.length).toBe(1)
-  expect(JSON.stringify(render())).toContain("Mistral Vibe 0%")
-  toggle.onPress()
-  expect(JSON.stringify(render())).toContain("<1%")
-  expect(JSON.stringify(render())).toContain("Codex login required")
-  toggle.onPress()
-  expect(render().children.length).toBe(1)
-  reload.onPress()
+test("the header and right panel share scheduled and manual refreshes", async () => {
+  const { badge, details, calls, tick, finish, route } = await windowFixture()
+  expect(details()).toBeNull()
+  route("mistral")
+  expect(details("previous")).toBeNull()
+  expect(badge().children[1].text).toBe("0%")
+  const sections = details().children[1].children[0].children
+  expect(sections.map(section => section.key)).toEqual(["Mistral", "ChatGPT", "Gemini"])
+  expect(sections[0].children[0].children[1].text).toBe("Current chat")
+  expect(texts(details())).toContain("Codex login required")
+  expect(texts(details())).toContain("72%")
+  expect(texts(details())).toContain("<1%")
+  expect(texts(details())).toContain("2d 0h")
+  press(details(), "Refresh quotas")
+  press(details(), "Refresh quotas")
   await finish()
   tick()
   await finish()
   expect(calls.map(c => c[2])).toEqual([false, true, false])
 })
 
-test("clear previous percentages immediately on a server change", async () => {
-  const { render, finish, calls, route } = await windowFixture()
-  route("google-ai-plan")
-  expect(JSON.stringify(render())).toContain("Gemini")
-  expect(JSON.stringify(render("second"))).not.toContain("Gemini")
+test("the panel can load independently of a supported header provider", async () => {
+  const { badge, details, route, calls, finish } = await windowFixture()
+  route("other", "openai", "local")
+  expect(badge()).toBeNull()
+  expect(texts(details())).toContain("Checking quotas…")
   await finish()
-  expect(calls.at(-1)).toEqual(["local-quota", "summary", false, "second"])
+  expect(texts(details())).toContain("Gemini Ultra")
+  expect(calls.at(-1)).toEqual(["local-quota", "summary", false, "local"])
 })
 
-test("sidebar uses the local RPC key for sidecar routes", async () => {
-  const { render, finish, calls } = await windowFixture()
-  render("sidecar")
-  await finish()
-  expect(JSON.stringify(render("sidecar"))).toContain("Mistral Vibe 0%")
-  expect(calls.map(c => c[3])).toEqual(["mini", "local"])
-})
-
-test("sidebar shows both ChatGPT windows and resets", async () => {
-  const { render, route } = await windowFixture([
+test("switching conversations refocuses cached quotas and uses the lowest window", async () => {
+  const { badge, details, route, calls } = await windowFixture([
     { label: "ChatGPT 5h", remaining: 80, reset: Date.now() + 3600000 },
     { label: "ChatGPT weekly", remaining: 31, reset: Date.now() + 86400000 },
   ])
-  route("openai")
-  expect(JSON.stringify(render())).toContain("ChatGPT weekly 31%")
-  render().children[0].children[0].onPress()
-  const sidebar = JSON.stringify(render())
-  expect(sidebar).toContain("ChatGPT weekly")
-  expect(sidebar).toContain("ChatGPT 5h")
-  expect(sidebar).toContain("1h 0m")
-  expect(sidebar).toContain("1d 0h")
-})
-
-test("switching conversations refocuses cached quotas and puts the provider first", async () => {
-  const { render, route, calls } = await windowFixture([{ label: "ChatGPT weekly", remaining: 77 }])
   route("openai", "mistral")
-  expect(JSON.stringify(render())).toContain("ChatGPT weekly 77%")
+  expect(badge().label).toBe("ChatGPT weekly · 31% left")
+  expect(texts(details())).toContain("1h 0m")
+  expect(texts(details())).toContain("1d 0h")
   route("google-ai-plan")
-  expect(JSON.stringify(render())).toContain("Gemini Ultra <1%")
+  expect(badge().label).toBe("Gemini Ultra · <1% left")
   route("", "mistral")
-  expect(JSON.stringify(render())).toContain("Mistral Vibe 0%")
-  render().children[0].children[0].onPress()
-  const rows = JSON.stringify(render())
-  expect(rows.indexOf("Mistral API")).toBeLessThan(rows.indexOf("ChatGPT weekly"))
-  expect(rows).toContain("Gemini Ultra")
+  expect(badge().label).toBe("Mistral Vibe · 0% left")
   expect(calls).toHaveLength(1)
-})
-
-test("missing or unsupported quotas never substitute another provider in a conversation", async () => {
-  const { render, route } = await windowFixture()
-  route("openai")
-  expect(JSON.stringify(render())).toContain("ChatGPT —")
-  route("other", "mistral")
-  expect(JSON.stringify(render())).not.toContain("%")
-})
-
-test("the left shortcut opens the right panel and both share the local request", async () => {
-  const { render, details, opened, route, finish, calls } = await windowFixture()
-  expect(details()).toBeNull()
-  route("mistral", undefined, "local")
-  expect(details("previous")).toBeNull()
-  const left = () => render("sidecar").children[0].children
-  left()[0].onPress()
-  const shortcut = left().find(item => item.label === "Open quota details")
-  shortcut.onPress()
-  expect(opened).toEqual(["details"])
-  expect(JSON.stringify(details())).toContain("Checking quotas")
-  await finish()
-  const panel = JSON.stringify(details())
-  expect(panel).toContain("Checked just now")
-  expect(panel).toContain("Remaining")
-  const sections = details().children[1].children[0].children
-  expect(sections.map(section => section.key)).toEqual(["Mistral", "ChatGPT", "Gemini"])
-  expect(sections[0].children[0].children[1].text).toBe("Current chat")
-  expect(panel).toContain("Codex login required")
-  expect(texts(details())).toContain("72%")
-  expect(texts(details())).toContain("<1%")
-  expect(texts(details())).toContain("2d 0h")
-  expect(texts(details()).filter(text => text === "Resets")).toHaveLength(1)
-  expect(panel).not.toContain("of time left")
-  expect(calls.map(c => c[3])).toEqual(["mini", "local"])
-  press(details(), "Refresh quotas")
-  left().at(-1).onPress()
-  await finish()
-  expect(calls.map(c => c[2])).toEqual([false, false, true])
 })
 
 test("pacing uses the check time and only known, unexpired windows", async () => {
@@ -269,18 +209,16 @@ test("compact headers keep the clickable quota gauge and accessible percentage",
   expect(opened).toEqual(["details"])
 })
 
-test("the header, sidebar, chart and Quota tab use the neutral theme", async () => {
+test("the header, chart and Quota tab use the neutral theme", async () => {
   const checked = Date.now()
   const history = [{ checked: checked - 3600000, remaining: 15 }, { checked, remaining: 9 }]
-  const { route, render, badge, details } = await windowFixture([
+  const { route, badge, details } = await windowFixture([
     { label: "ChatGPT weekly", remaining: 9, reset: checked + 86400000, history },
   ], checked)
   route("openai")
-  press(render(), "Expand quotas")
-  const views = JSON.stringify([render(), badge(), details()])
+  const views = JSON.stringify([badge(), details()])
   expect(views).not.toContain('"cursor":')
   expect(views).not.toMatch(/status-danger|status-warning|accent|text-interactive|window-analytics/)
-  expect(views).toContain('"tone":"neutral"')
   expect(nodes(details()).find(item => item.kind === "sparkline").series[0].color).toBe("icon-base")
   const icon = await Bun.file(import.meta.dir + "/gui/icons/quota-gauge.svg").text()
   expect(icon).toContain('stroke="currentColor"')
@@ -379,12 +317,12 @@ test("the first reading shows the budget without inventing a trend", async () =>
 })
 
 test("a failed refresh clears percentages and check time in both views", async () => {
-  const { route, details, render, fail, finish } = await windowFixture()
+  const { route, details, badge, fail, finish } = await windowFixture()
   route("google-ai-plan")
   fail()
   press(details(), "Refresh quotas")
   await finish()
   expect(JSON.stringify(details())).toContain("Quota unavailable")
   expect(JSON.stringify(details())).not.toContain("Checked")
-  expect(JSON.stringify(render())).not.toContain("%")
+  expect(badge().children[1].text).toBe("—")
 })

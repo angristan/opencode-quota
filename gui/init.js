@@ -23,25 +23,6 @@ function resetTime(reset) {
   return (hours ? hours + "h " : "") + (mins % 60) + "m"
 }
 
-function quotaRow(row, dates) {
-  const cells = [ui.text(row.label, {
-    size: 12, color: "text-base", minW: 0, grow: 1, shrink: true, truncate: true,
-  })]
-  const layout = { w: "full", gap: 6, align: "center", minW: 0 }
-  if (row.status) {
-    cells.push(ui.text(row.status, muted))
-    return ui.row(layout, cells)
-  }
-  if (row.reset) cells.push(ui.text(resetTime(row.reset), { ...muted, help: dates.Date(row.reset, "monthDayTimeZone") }))
-  cells.push(ui.text(percent(row.remaining), {
-    size: 12, weight: "medium", color: "text-chrome",
-  }))
-  return ui.col({ w: "full", gap: 4 }, [
-    ui.row(layout, cells),
-    ui.progressBar({ value: row.remaining, tone: "neutral", height: 3, w: "full" }),
-  ])
-}
-
 function lowest(rows) {
   let best = null
   for (const row of rows) {
@@ -202,7 +183,6 @@ module.exports = plugin.defineWindow(ctx => {
   const dates = ctx.GetService("I18n")
   const changed = ctx.CreateSignal()
   let current = null
-  let expanded = false
   let selection = null
 
   function refresh(state, manual) {
@@ -225,8 +205,6 @@ module.exports = plugin.defineWindow(ctx => {
   }
 
   function stateFor(key) {
-    // Sidebar routes use the internal server key. The RPC API uses "local".
-    if (key === "sidecar") key = "local"
     if (!current || current.server !== key) {
       selection = null
       current = { server: key, rows: [], pending: false }
@@ -248,43 +226,6 @@ module.exports = plugin.defineWindow(ctx => {
       ui.icon("refresh", { size: 14, color: state.pending ? "icon-base" : "icon-weak" }),
     ])
   }
-
-  function sidebar(state) {
-    const session = sessions.Routed()
-    const name = providerName(session)
-    const focused = name ? state.rows.filter(row => row.label.startsWith(name)) : []
-    const toggle = () => { expanded = !expanded; changed.Fire() }
-    const header = [ui.text("Quota left", { size: 12, weight: "medium", color: "text-strong", grow: 1 })]
-    if (!expanded) {
-      const best = lowest(session ? focused : state.rows)
-      if (best) header.push(ui.text(best.label + " " + percent(best.remaining), muted))
-      else if (!state.rows.length) header.push(ui.text(state.pending ? "Checking quotas…" : "Unavailable", muted))
-      else if (name) header.push(ui.text(name + " —", { ...muted, help: focused[0]?.status || "Unavailable" }))
-    }
-    header.push(ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 13, color: "icon-weak" }))
-    const title = ui.row({ ...button, key: "toggle", grow: 1, minW: 0, gap: 5,
-      label: expanded ? "Collapse quotas" : "Expand quotas", onPress: toggle }, header)
-    const controls = [title]
-    if (expanded && session) controls.push(ui.row({ ...button, key: "details",
-      label: "Open quota details", help: "Open in right sidebar", onPress: () => layout.OpenPanel("details") },
-      [ui.icon("layout-right", { size: 14, color: "icon-weak" })]))
-    controls.push(refreshButton(state))
-    const children = [ui.row({ w: "full", align: "center" }, controls)]
-    if (expanded) {
-      const rows = focused.length
-        ? focused.concat(state.rows.filter(row => !row.label.startsWith(name)))
-        : state.rows
-      const body = rows.map(row => quotaRow(row, dates))
-      if (!body.length) body.push(ui.text(state.pending ? "Checking quotas…" : "Quota unavailable", muted))
-      children.push(ui.col({ w: "full", gap: 9, px: 6, pb: 6 }, body))
-    }
-    return ui.col({ w: "full", gap: 5, px: 6, py: 3 }, children)
-  }
-
-  ctx.AddSlot({
-    id: "quotas", at: "sidebar.footer",
-    render(_, props) { return sidebar(stateFor(props.server)) },
-  })
 
   ctx.AddSlot({
     // OpenCode places the native context counter at order 10.
