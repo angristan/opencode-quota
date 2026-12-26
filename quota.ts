@@ -52,7 +52,7 @@ async function remote(id: Provider, credential: Credential, request: typeof fetc
 export async function collect(credential: Credential, codex?: () => Promise<Row[]>, request = fetch): Promise<Row[]> {
   const groups = await Promise.all([
     codex ? codex().catch(() => [{ label: "ChatGPT", status: "Unavailable" }])
-      : [{ label: "ChatGPT", status: "Codex CLI required" }],
+      : [{ label: "ChatGPT", status: "Codex login required" }],
     remote("google-ai-plan", credential, request),
     remote("mistral", credential, request),
   ])

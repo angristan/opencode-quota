@@ -18,7 +18,15 @@ Google's monthly coding allowance and both budgets returned by
 [Mistral Billing](https://docs.mistral.ai/api/endpoint/beta/billing). Mistral
 permissions determine whether the figures represent a seat or the organization.
 
-ChatGPT is optional. Only enable `options.codex` on a trusted server with
+For ChatGPT, set `options.codexConnection` on the plugin entry to the OpenCode
+connection ID for a **Codex device code (legacy)** or **Codex browser (legacy)**
+login. Choose the same account and workspace as your inference login. The server
+uses that connection to read the plan's rate limits from ChatGPT's undocumented
+usage endpoint. OpenCode handles sign-in and renewal. The plugin never changes
+the active login. After reconnecting, update the ID if it changed. Plan usage
+can differ from an app-specific spending cap.
+
+Alternatively, set `options.codex` to true on a trusted server with
 the official Codex CLI installed and signed into the intended ChatGPT account.
 The CLI account can differ from the OpenCode account. The plugin calls
 [`account/rateLimits/read`](https://developers.openai.com/codex/app-server/)

@@ -1,4 +1,4 @@
-type Row = { label: string; remaining?: number; reset?: number; status?: string }
+import type { Row } from "./quota"
 type Window = { usedPercent: number; windowDurationMins?: number | null; resetsAt?: number | null }
 type Snapshot = { primary?: Window | null; secondary?: Window | null }
 type Response = {
@@ -12,8 +12,7 @@ function status(message: string): Row[] {
   return [{ label: "ChatGPT", status: message }]
 }
 
-function rows(result: Response["result"]): Row[] {
-  const limits = result?.rateLimitsByLimitId?.codex ?? result?.rateLimits
+export function quotaRows(limits?: Snapshot): Row[] {
   const output: Row[] = []
   for (const window of [limits?.primary, limits?.secondary]) {
     if (!window || !Number.isFinite(window.usedPercent)) continue
@@ -78,7 +77,7 @@ export async function readCodex(): Promise<Row[]> {
             return status(auth.test(message.error.message ?? "") ? "Sign in with Codex" : "Quota unavailable")
           }
           if (!message.result) return status("Quota unavailable")
-          if (expected === 2) return rows(message.result)
+          if (expected === 2) return quotaRows(message.result.rateLimitsByLimitId?.codex ?? message.result.rateLimits)
           expected = 2
           send({ method: "initialized" })
           send({ id: 2, method: "account/rateLimits/read" })

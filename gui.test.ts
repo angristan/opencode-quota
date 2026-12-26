@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm"
 
 const source = await Bun.file(import.meta.dir + "/gui/init.js").text()
 
-async function windowFixture(serverId = "mini") {
+async function windowFixture(serverId = "mini", plan?: object[]) {
   const ui = {
     text: (text, props) => ({ text, ...props }),
     icon: (icon, props) => ({ icon, ...props }),
@@ -15,7 +15,7 @@ async function windowFixture(serverId = "mini") {
   let sidebar, pill, tick, pending
   const calls = []
   const rows = [
-    { label: "ChatGPT", status: "Codex CLI required" },
+    ...(plan ?? [{ label: "ChatGPT", status: "Codex login required" }]),
     { label: "Gemini Ultra", remaining: 0.3 },
     { label: "Mistral Vibe", remaining: 0 },
     { label: "Mistral API", remaining: 72 },
@@ -50,7 +50,7 @@ test("sidebar and pill share a request, keep sub-percent limits and support manu
   const [toggle, reload] = render().children[0].children
   toggle.onPress()
   expect(render().children.length).toBe(1)
-  expect(JSON.stringify(pill.renderMenu({}, { sessionId: "mistral" }))).toContain("Codex CLI required")
+  expect(JSON.stringify(pill.renderMenu({}, { sessionId: "mistral" }))).toContain("Codex login required")
   reload.onPress()
   await finish()
   tick()
@@ -72,4 +72,15 @@ test("sidebar sidecar and composer local share one result", async () => {
   expect(pill.show({ sessionId: "mistral" }).label).toContain("Mistral")
   expect(JSON.stringify(render("sidecar"))).toContain("Gemini")
   expect(calls.map(c => c[3])).toEqual(["mini", "local"])
+})
+
+test("OpenAI composer shows the lowest ChatGPT window and lists both resets", async () => {
+  const { render, pill } = await windowFixture("mini", [
+    { label: "ChatGPT 5h", remaining: 80, reset: Date.now() + 3600000 },
+    { label: "ChatGPT weekly", remaining: 31, reset: Date.now() + 86400000 },
+  ])
+  expect(pill.show({ sessionId: "openai" }).label).toBe("ChatGPT weekly · 31% left")
+  const sidebar = JSON.stringify(render())
+  expect(sidebar).toContain("1h 0m")
+  expect(sidebar).toContain("1d 0h")
 })

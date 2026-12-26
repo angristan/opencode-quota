@@ -21,7 +21,7 @@ test("subtracts usage only for Mistral and keeps zero, dates and missing values 
     "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota Bearer google-ai-plan error",
   ])
   expect(rows).toEqual([
-    { label: "ChatGPT", status: "Codex CLI required" },
+    { label: "ChatGPT", status: "Codex login required" },
     { label: "Gemini Ultra", remaining: 0, reset: Date.parse(reset) },
     { label: "Mistral Vibe", remaining: 17.5, reset: Date.parse(reset) },
     { label: "Mistral API", status: "No quota data" },
