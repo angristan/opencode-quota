@@ -216,7 +216,7 @@ test("the header and tab light three slashes from left to right with remaining q
     route(provider)
     const icon = badge().children[0]
     expect(icon.shapes.map(shape => shape.color)).toEqual(alpha.map(a => "#cccccc" + a))
-    expect(icon.shapes[0]).toMatchObject({ kind: "line", from: [0.8, 12.5], to: [3.8, 3.5], width: 1.6 })
+    expect(icon.shapes[0]).toMatchObject({ kind: "line", from: [0.8, 13.2], to: [3.8, 2.8], width: 1.6, cap: "round" })
     expect(tab().children[0]).toEqual(icon)
     expect(badge({ compact: true }).children[0]).toEqual(icon)
   }

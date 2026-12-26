@@ -25,7 +25,7 @@ function slashes(theme, remaining) {
     const fraction = Math.max(0, Math.min(1, remaining * 3 / 100 - i))
     const opacity = Math.round(alpha * (0.22 + 0.78 * fraction))
     const color = ink.slice(0, 7) + opacity.toString(16).padStart(2, "0")
-    return { kind: "line", from: [x, 12.5], to: [x + 3, 3.5], width: 1.6, color, cap: "round" }
+    return { kind: "line", from: [x, 13.2], to: [x + 3, 2.8], width: 1.6, color, cap: "round" }
   })
   return ui.canvas({ w: 12, h: 16, shrink: false, viewBox: [12, 16], shapes })
 }
