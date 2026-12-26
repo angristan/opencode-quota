@@ -1,7 +1,15 @@
 import type { Plugin } from "@opencode/plugin"
 import { withHistory, type Sample } from "./history"
 
-export type Row = { label: string; remaining?: number; reset?: number; status?: string; history?: Sample[] }
+export type Row = {
+  label: string
+  remaining?: number
+  previousRemaining?: number
+  reset?: number
+  status?: string
+  history?: Sample[]
+  spending?: { currency: string; amount: number; used: number; estimated: boolean }
+}
 type Provider = "google-ai-plan" | "mistral"
 type Credential = (id: Provider) => Promise<string | undefined>
 const endpoints = {
@@ -14,6 +22,49 @@ function row(label: string, value: unknown, date: unknown, used = false): Row {
     return { label, status: "No quota data" }
   const reset = typeof date === "string" ? Date.parse(date) : NaN
   return { label, remaining: used ? 100 - value : value, ...(Number.isFinite(reset) ? { reset } : {}) }
+}
+
+type BudgetWindow = { name?: string; usage_percentage?: unknown; resets_at?: unknown; amount?: unknown; used?: unknown }
+type Budget = {
+  currency?: unknown
+  initial_budget?: unknown
+  usage_percentage?: unknown
+  reset_at?: unknown
+  windows?: (BudgetWindow | null)[]
+}
+const currencies = new Set(Intl.supportedValuesOf("currency"))
+
+// Mistral's billing examples also encode numbers as decimal strings.
+function billingNumber(value: unknown) {
+  if (typeof value === "string" && /^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value.trim())) value = Number(value)
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function budgetWindow(budget: Budget | undefined, name: string) {
+  if (!Array.isArray(budget?.windows)) return
+  const matches = budget.windows.filter(w => w?.name === name)
+  if (matches.length === 1) return matches[0]
+}
+
+function mistralRow(label: string, budget?: Budget, window?: BudgetWindow): Row {
+  const percentage = billingNumber((window ?? budget)?.usage_percentage)
+  const result = row(label, percentage, window ? window.resets_at : budget?.reset_at, true)
+  const currency = typeof budget?.currency === "string" ? budget.currency.trim().toUpperCase() : ""
+  if (percentage === undefined || result.status || !currencies.has(currency)) return result
+
+  const period = window ?? budgetWindow(budget, "month")
+  const amount = billingNumber(period?.amount)
+  const used = billingNumber(period?.used)
+  const sameReset = result.reset === undefined || period?.resets_at == null ||
+    (typeof period.resets_at === "string" && Date.parse(period.resets_at) === result.reset)
+  if (sameReset && amount && used !== undefined && used <= amount) {
+    result.spending = { currency, amount, used, estimated: false }
+  } else if (!window) {
+    // The initial budget covers the billing month only, never a week or five hours.
+    const initial = billingNumber(budget?.initial_budget)
+    if (initial) result.spending = { currency, amount: initial, used: initial * (percentage / 100), estimated: true }
+  }
+  return result
 }
 
 async function remote(id: Provider, credential: Credential, request: typeof fetch): Promise<Row[]> {
@@ -35,15 +86,12 @@ async function remote(id: Provider, credential: Credential, request: typeof fetc
     }
     const data = await response.json()
     if (google) return [row("Gemini Ultra", data?.remainingPercentage, data?.resetTime)]
-    const budgets = [["Mistral Vibe", data?.vibe_budget], ["Mistral API", data?.api_budget]] as const
-    const rows = budgets.map(([name, budget]) => row(name, budget?.usage_percentage, budget?.reset_at, true))
+    const vibe = data?.vibe_budget
+    const rows = [mistralRow("Mistral Vibe", vibe), mistralRow("Mistral API", data?.api_budget)]
     // Mistral can also impose weekly and five-hour limits within a Vibe billing period.
-    const windows = data?.vibe_budget?.windows
-    if (Array.isArray(windows)) {
-      for (const name of ["week", "5h"]) {
-        const window = windows.find(w => w?.name === name)
-        if (window) rows.push(row("Mistral Vibe " + name, window.usage_percentage, window.resets_at, true))
-      }
+    for (const name of ["week", "5h"]) {
+      const window = budgetWindow(vibe, name)
+      if (window) rows.push(mistralRow("Mistral Vibe " + name, vibe, window))
     }
     return rows
   } catch {

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { runInNewContext } from "node:vm"
 
 const source = await Bun.file(import.meta.dir + "/gui/init.js").text()
+const activitySource = await Bun.file(import.meta.dir + "/gui/activity.js").text()
 
 function nodes(node) {
   return node ? [node, ...(node.children ?? []).flatMap(nodes)] : []
@@ -33,6 +34,11 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
   const opened = []
   let offline = false
   const calls = []
+  const reads = []
+  const stats = [
+    { status: "ready", json: { models: [] } },
+    { status: "ready", json: { models: [] } },
+  ]
   let rows = [
     ...(plan ?? [{ label: "ChatGPT", status: "Codex login required" }]),
     ...(extra ?? [
@@ -41,8 +47,10 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
       { label: "Mistral API", remaining: 72, reset: checked + 48 * 3600000 },
     ]),
   ]
+  const activity = { exports: null }
+  runInNewContext(activitySource, { module: activity, require: () => ui })
   runInNewContext(source, {
-    module, require: name => name === "@opencode/ui" ? ui : { defineWindow: fn => fn },
+    module, require: name => name === "@opencode/ui" ? ui : name === "./activity.js" ? activity.exports : { defineWindow: fn => fn },
     task: { defer: fn => { pending = Promise.resolve().then(fn) } },
     setInterval: fn => { tick = fn },
   })
@@ -51,8 +59,14 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
       Theme: { Resolve: token => token === "icon-base" ? "#ccccccff" : "#000000ff" },
       Sessions: { Routed: () => session },
       Layout: { OpenPanel: id => opened.push(id) },
-      I18n: { Date: (ms, style) => `${style}:${ms}` },
-      Server: { RpcAsync: async (id, method, input, options) => {
+      I18n: {
+        Date: (ms, style) => `${style}:${ms}`,
+        Number: (value, fmt) => new Intl.NumberFormat("en-US", { ...fmt, maximumFractionDigits: fmt?.maxFraction }).format(value),
+      },
+      Server: { Resource: (path, version, options) => {
+        reads.push([path, version, options.server])
+        return stats[path.includes("&to=" + checked + "&") ? 0 : 1]
+      }, RpcAsync: async (id, method, input, options) => {
         calls.push([id, method, input.refresh, options.server])
         if (offline) throw new Error("offline")
         return { ok: true, json: { output: { checked, rows } } }
@@ -79,7 +93,7 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
   expect(badge().label).toContain("Checking quotas")
   await pending
   session = null
-  return { calls, tick, opened, finish: () => pending,
+  return { calls, tick, opened, stats, reads, finish: () => pending,
     badge,
     tab: (sessionId = "chat") => panel.label({}, { sessionId }),
     details: (sessionId = "chat", width = 440) => panel.render({}, { sessionId, width }),
@@ -376,8 +390,8 @@ test("the meter compares remaining quota to time left and history uses elapsed t
   const { route, details } = await windowFixture([{
     label: "ChatGPT weekly", remaining: 25, reset: checked + 84 * hour,
     history: [
-      { checked: checked - 4 * hour, remaining: 55 },
-      { checked: checked - 3 * hour, remaining: 50 },
+      { checked: checked - 2 * hour, remaining: 55 },
+      { checked: checked - 1.5 * hour, remaining: 50 },
       { checked, remaining: 25 },
     ],
   }], checked)
@@ -390,7 +404,7 @@ test("the meter compares remaining quota to time left and history uses elapsed t
   expect(strokes.filter(shape => shape.color === "icon-base")).toHaveLength(Math.round(strokes.length / 4))
   expect(meter.shapes.at(-1).points[1][0]).toBeCloseTo(meter.viewBox[0] / 2)
   const chart = nodes(panel).find(item => item.key === "history")
-  expect(texts(panel).filter(text => text.startsWith("time:"))).toEqual([`time:${checked - 4 * hour}`, `time:${checked}`])
+  expect(texts(panel).filter(text => text.startsWith("time:"))).toEqual([`time:${checked - 2 * hour}`, `time:${checked}`])
   const [a, b, c] = chart.shapes[1].points
   expect((b[0] - a[0]) / (c[0] - a[0])).toBeCloseTo(0.25)
   expect(a[1]).toBeLessThan(c[1])
@@ -467,4 +481,143 @@ test("a failed refresh clears percentages and check time in both views", async (
   expect(JSON.stringify(details())).toContain("Quota unavailable")
   expect(JSON.stringify(details())).not.toContain("Checked")
   expect(badge().children[1].text).toBe("—")
+})
+
+test("activity loads only on demand and compares adjacent weeks of the routed server", async () => {
+  const checked = Date.now()
+  const week = 7 * 86400000
+  const { route, details, reads, stats, finish } = await windowFixture([
+    { label: "ChatGPT weekly", remaining: 66, previousRemaining: 0 },
+  ], checked)
+  route("openai")
+  const model = (id, steps, providerID = "openai") => ({
+    model: { id, providerID }, steps, tokens: { input: 100, output: 20, cache: { read: 10 } },
+  })
+  stats[0].json.models = [model("fast", 4), model("slow", 5), model("fast", 7), model("other", 100, "mistral")]
+  stats[1].json.models = [model("fast", 42)]
+  expect(texts(details())).toContain("0% left")
+  expect(reads).toEqual([])
+  press(details(), "Show OpenCode activity")
+  const panel = details()
+  expect(reads).toEqual([checked, checked - week].map(end => [
+    `/api/experimental/session/stats?from=${end - week}&to=${end}&tools=none`, checked, "mini",
+  ]))
+  const activity = nodes(panel).find(item => item.key === "activity")
+  expect(texts(activity)).toEqual([
+    "OpenCode activity", "Last 7 days", "All OpenAI accounts on this server.",
+    "Model steps", "16", "Previous 7 days", "42",
+    "fast", "11", "slow", "5", "Tokens in / out", "300 / 60", "Cache reads", "30",
+  ])
+  expect(nodes(activity).find(item => item.fill === "surface-inverse").grow).toBeCloseTo(11 / 16)
+  press(panel, "Expand Mistral API")
+  expect(texts(details())).not.toContain("fast")
+  press(details(), "Show OpenCode activity")
+  expect(texts(details())).toContain("other")
+  expect(texts(details())).not.toContain("fast")
+  route("openai", "", "remote")
+  details()
+  await finish()
+  expect(texts(details())).not.toContain("Model steps")
+  press(details(), "Show OpenCode activity")
+  details()
+  expect(reads.at(-1)[2]).toBe("remote")
+})
+
+test("the token readout retains decimals for large counts and explains exclusions", async () => {
+  const { route, details, stats } = await windowFixture()
+  route("google-ai-plan")
+  stats[0].json.models = [{
+    model: { providerID: "google-ai-plan", id: "gemini" }, steps: 150,
+    tokens: { input: 4523000, output: 1499000, reasoning: 2000, cache: { read: 999999 } },
+  }]
+  press(details(), "Show OpenCode activity")
+  const view = details()
+  expect(texts(view)).toContain("4.5M / 1.5M")
+  expect(texts(view)).toContain("1M")
+  expect(nodes(view).some(node => node.help?.includes("Excludes reasoning and compaction"))).toBe(true)
+})
+
+test("activity failure, missing previous data and zero steps leave quota usable", async () => {
+  const { route, details, stats } = await windowFixture()
+  route("google-ai-plan")
+  press(details(), "Show OpenCode activity")
+  stats[0].status = "loading"
+  expect(texts(details())).toContain("Loading activity…")
+  stats[0].status = "error"
+  expect(texts(details())).toContain("Activity unavailable")
+  expect(texts(details())).toContain("<1%")
+  stats[0].status = "ready"
+  expect(texts(details())).not.toContain("Previous 7 days")
+  stats[1].status = "error"
+  expect(texts(details())).not.toContain("Previous 7 days")
+  expect(texts(details())).toContain("0")
+  stats[0].json.models = [{ model: { providerID: "google-ai-plan", id: "gemini" }, steps: 2 }]
+  expect(texts(details())).toContain("Activity unavailable")
+  press(details(), "Hide OpenCode activity")
+  expect(texts(details())).not.toContain("Activity unavailable")
+})
+
+test("daily and hourly bars leave missing data blank and exclude long gaps from peak usage", async () => {
+  const checked = Date.now()
+  const hour = 3600000
+  const history = [[72, 100], [71, 96], [3, 35], [2, 33], [1, 33], [0, 30]]
+    .map(([offset, remaining]) => ({ checked: checked - offset * hour, remaining }))
+  const { route, details } = await windowFixture([{ label: "ChatGPT weekly", remaining: 30, history }], checked)
+  route("openai")
+  const chart = () => nodes(details("chat", 230)).find(item => item.key === "consumption")
+  expect(texts(details())).toContain("70 pts used")
+  expect(texts(details())).toContain("Last 3d 0h")
+  expect(chart().children).toHaveLength(3)
+  expect(chart().label).toBe("Daily use · Peak 5 pts")
+  expect(chart().children[1].help).toContain("No data")
+  expect(chart().children[2].help).toContain("5 pts used")
+  press(details(), "Show hourly")
+  expect(chart().children).toHaveLength(24)
+  expect(chart().label).toBe("Hourly use · Peak 3 pts")
+  expect(chart().children.at(-2).help).toContain("0 pts used")
+  expect(chart().children.at(-1).children[0].h).toBe(46)
+  press(details(), "Show daily")
+  expect(chart().children).toHaveLength(3)
+})
+
+test("usage across a gap is included in the net change but never attributed to a specific hour", async () => {
+  const checked = Date.now()
+  const history = [[210, 100], [30, 80], [0, 80]]
+    .map(([minutes, remaining]) => ({ checked: checked - minutes * 60000, remaining }))
+  const { route, details } = await windowFixture([{ label: "ChatGPT weekly", remaining: 80, history }], checked)
+  route("openai")
+  const view = details()
+  expect(texts(view)).toContain("20 pts used")
+  expect(texts(view)).toContain("No drops between nearby checks")
+  expect(texts(view)).toContain("Chart excludes gaps over 90 min.")
+  expect(nodes(view).some(node => node.key === "consumption")).toBe(false)
+})
+
+test("a full billing history fits into 32 daily bars on a narrow panel", async () => {
+  const checked = Date.now()
+  const history = Array.from({ length: 1537 }, (_, i) => ({
+    checked: checked - (1536 - i) * 1800000, remaining: 100 - i / 16,
+  }))
+  const { route, details } = await windowFixture([], checked, [{ label: "Gemini Ultra", remaining: 4, history }])
+  route("google-ai-plan")
+  const view = details("chat", 224)
+  const chart = nodes(view).find(item => item.key === "consumption")
+  expect(chart.children).toHaveLength(32)
+  expect(chart.children.every(bin => bin.help.endsWith("3 pts used"))).toBe(true)
+  expect(texts(view)).toContain("7 days")
+  expect(texts(view)).toContain("Last 32d 0h")
+  expect(texts(view)).toContain("96 pts used")
+})
+
+test("reported and estimated Mistral spend remain distinct", async () => {
+  const { route, details } = await windowFixture([], Date.now(), [
+    { label: "Mistral API", remaining: 80, spending: { used: 10, amount: 50, currency: "EUR", estimated: false } },
+    { label: "Mistral Vibe", remaining: 95, spending: { used: 1, amount: 20, currency: "USD", estimated: true } },
+  ])
+  route("mistral")
+  expect(texts(details())).toContain("Spent")
+  expect(texts(details())).toContain("€10.00 / €50.00")
+  press(details(), "Expand Mistral Vibe")
+  expect(texts(details())).toContain("Est. spent")
+  expect(texts(details())).toContain("$1.00 / $20.00")
 })

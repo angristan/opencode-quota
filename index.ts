@@ -7,6 +7,13 @@ import { createSummary } from "./quota"
 const Row = Schema.Struct({
   label: Schema.String,
   remaining: Schema.optionalKey(Schema.Number),
+  previousRemaining: Schema.optionalKey(Schema.Number),
+  spending: Schema.optionalKey(Schema.Struct({
+    currency: Schema.String,
+    amount: Schema.Number,
+    used: Schema.Number,
+    estimated: Schema.Boolean,
+  })),
   reset: Schema.optionalKey(Schema.Number),
   status: Schema.optionalKey(Schema.String),
   history: Schema.optionalKey(Schema.Array(Schema.Struct({

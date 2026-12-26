@@ -1,5 +1,6 @@
 const plugin = require("@opencode/plugin")
 const ui = require("@opencode/ui")
+const activity = require("./activity.js")
 
 const line = { size: 13, weight: "regular", lineHeight: 16, tracking: -0.04, color: "text-chrome" }
 const muted = { size: 12, weight: "regular", lineHeight: 16, tracking: -0.02, color: "text-muted" }
@@ -111,7 +112,68 @@ function pace(row, checked, dates) {
     help: percent(timeLeft) + " of time left at the last check" }
 }
 
-function history(row, dates, width) {
+// A change belongs to the check that observed it. Never allocate a change
+// across hours when the client was asleep or the provider was unreachable.
+function consumption(samples, panel, span) {
+  const { state, changed, dates, width } = panel
+  const end = samples[samples.length - 1].checked
+  const daily = span > day && !state.hourly
+  const unit = daily ? day : hour
+  const count = Math.min(daily ? 32 : 24, Math.ceil(span / unit))
+  const start = end - count * unit
+  const bins = Array.from({ length: count }, () => ({ used: 0, checks: 0 }))
+  let gap = false
+  for (let i = samples.length - 1; i > 0 && samples[i].checked > start; i--) {
+    const after = samples[i], before = samples[i - 1]
+    if (after.checked - before.checked > 90 * 60000) {
+      gap = true
+      continue
+    }
+    const bin = bins[Math.ceil((after.checked - start) / unit) - 1]
+    bin.used += Math.max(0, before.remaining - after.remaining)
+    bin.checks++
+  }
+  const peak = Math.max(...bins.map(bin => bin.used))
+  const date = ms => dates.Date(ms, daily ? "monthDay" : "time")
+  const help = "Observed drops in percentage points. Gaps over 90 minutes are excluded."
+  const toggle = span > day ? ui.row({
+    ...button, label: daily ? "Show hourly use for the last 24 hours" : "Show daily use for the full window",
+    onPress: () => { state.hourly = daily; changed.Fire() },
+  }, [ui.text(daily ? "View 24h" : "Full window", muted)]) : null
+  const title = daily ? "Daily use" : "Hourly use"
+  const children = [ui.row({ w: "full", align: "center", gap: 4 }, [
+    ui.text(title, { ...muted, grow: 1, help }),
+    toggle,
+  ])]
+  if (!peak) {
+    const text = bins.some(bin => bin.checks) ? "No drops between nearby checks" : "No checks close enough together"
+    children.push(ui.text(text, { ...micro, wrap: true, w: "full", help }))
+  } else {
+    const peakLabel = "Peak " + points(peak) + (points(peak) === "1" ? " pt" : " pts")
+    const barWidth = Math.max(2, Math.min(24, Math.floor(width / count) - 3))
+    children.push(ui.row({ key: "consumption", w: "full", h: 46, gap: 2, role: "img", label: title + " · " + peakLabel },
+      bins.map((bin, i) => {
+        const from = Math.max(start + i * unit, samples[0].checked)
+        const to = start + (i + 1) * unit
+        const value = bin.checks ? points(bin.used) + (points(bin.used) === "1" ? " pt used" : " pts used") : "No data"
+        const range = dates.Date(from, "monthDayTime") + " – " + dates.Date(to, "monthDayTime")
+        return ui.col({ grow: 1, minW: 0, h: "full", align: "center", justify: "end", help: range + " · " + value }, [
+          bin.checks ? ui.box({ w: barWidth, h: bin.used ? Math.max(3, 46 * bin.used / peak) : 2,
+            radius: 2, fill: bin.used ? "icon-base" : "surface-3" }) : null,
+        ])
+      })))
+    children.push(ui.row({ w: "full", justify: "between", gap: 4, help }, [
+      ui.text(span >= day && !daily ? "−24h" : date(Math.max(start, samples[0].checked)), micro),
+      ui.text(peakLabel, { ...micro, shrink: true, minW: 0, wrap: true }),
+      ui.text(date(end), micro),
+    ]))
+  }
+  if (gap) children.push(ui.text("Chart excludes gaps over 90 min.", { ...micro, wrap: true, w: "full" }))
+  return ui.col({ w: "full", gap: 5 }, children)
+}
+
+function history(row, panel) {
+  const { dates, width } = panel
   const samples = row.history
   if (!samples || samples.length < 2) return null
   const first = samples[0]
@@ -123,7 +185,8 @@ function history(row, dates, width) {
   const change = spent === 0 ? "Unchanged"
     : amount + (amount === "1" ? " pt" : " pts") + (spent > 0 ? " used" : " added")
   const minutes = Math.floor(span / 60000)
-  const duration = minutes >= 60 ? Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "")
+  const duration = span >= day ? Math.floor(span / day) + "d " + Math.floor(span % day / hour) + "h"
+    : minutes >= 60 ? Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "")
     : minutes ? minutes + "m" : "<1m"
   const help = samples.length + " checks · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(last.checked, "monthDayTime")
   const summary = metric("Last " + duration, change, help)
@@ -132,6 +195,8 @@ function history(row, dates, width) {
   const low = Math.min(...values)
   const high = Math.max(...values)
   if (low === high) return summary
+  if (span > 2 * hour || samples.some((sample, i) => i && sample.checked - samples[i - 1].checked > 90 * 60000))
+    return ui.col({ w: "full", gap: 6 }, [summary, consumption(samples, panel, span)])
 
   // Keep the actual time between checks, including gaps while the client was closed.
   const height = high - low < 3 ? 26 : 48
@@ -174,7 +239,8 @@ function meter(remaining, timeLeft, width) {
   return ui.canvas({ key: "remaining", role: "img", label: help, help, w: "full", h: 30, viewBox: [width, 30], shapes })
 }
 
-function detail(row, { checked, dates, width, shared }) {
+function detail(row, panel) {
+  const { checked, dates, width, shared } = panel
   const { status, estimate, help, timeLeft, budget } = pace(row, checked, dates)
   const time = shared ? "" : resetTime(row.reset)
   const message = estimate && width >= 255 ? "Est. empty " + estimate : status
@@ -190,8 +256,19 @@ function detail(row, { checked, dates, width, shared }) {
       row.reset ? dates.Date(row.reset, "monthDayTime") : "Unknown",
       row.reset ? dates.Date(row.reset, "monthDayTimeZone") : undefined),
     budget ? metric("Budget", budget, "Percentage points available at a steady pace until reset.") : null,
-    history(row, dates, width),
+    row.spending ? spending(row.spending, dates) : null,
+    row.previousRemaining != null ? metric("Last time at this point", percent(row.previousRemaining) + " left",
+      "Remaining quota at about this point in the previous window.") : null,
+    history(row, panel),
+    activity(row.label, panel, { line, muted, micro, metric, track }),
   ])
+}
+
+function spending({ used, amount, estimated, currency }, dates) {
+  const money = n => dates.Number(n, { style: "currency", currency, maxFraction: n > 0 && n < 0.01 ? 4 : 2 })
+  return metric(estimated ? "Est. spent" : "Spent", money(used) + " / " + money(amount),
+    (estimated ? "Estimated from Mistral’s budget and percentage used." : "Usage reported by Mistral.") +
+    " The budget may cover a seat or organization.")
 }
 
 const logos = { ChatGPT: "quota-openai", Gemini: "quota-google-ai-plan", Mistral: "quota-mistral" }
@@ -365,7 +442,7 @@ module.exports = plugin.defineWindow(ctx => {
         ui.text(updated, { ...line, grow: 1, shrink: true, minW: 0, wrap: true }),
         refreshButton(state),
       ])
-      const panel = { checked: state.checked, dates, width: Math.max(120, width - 2 * pad) }
+      const panel = { checked: state.checked, dates, width: Math.max(120, width - 2 * pad), server, state, changed }
       const sections = []
       const scope = session.id + ":" + active
       if (selection?.scope !== scope) selection = null
