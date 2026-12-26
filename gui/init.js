@@ -72,124 +72,176 @@ function windowLength(label) {
 
 function metric(label, value, help) {
   return ui.row({ w: "full", minW: 0, gap: 8, align: "center", help }, [
-    ui.text(label, { ...muted, grow: 1 }),
+    ui.text(label, { ...muted, grow: 1, shrink: true, minW: 0, wrap: true }),
     ui.text(value, { ...muted, color: "text-chrome", tabular: true, minW: 0, shrink: true, wrap: true, textAlign: "end" }),
   ])
 }
 
-function budget(row, checked, dates) {
-  if (!checked || !row.reset || row.reset <= Date.now() || row.remaining === 0) return []
-  const left = row.reset - checked
+function track(remaining) {
+  const part = remaining / 100
+  return ui.row({ w: "full", h: 4, radius: 2, fill: "surface-3", clip: true }, [
+    part > 0 ? ui.box({ grow: part, minW: 1, h: 4, radius: 2, fill: "surface-inverse" }) : null,
+    part < 1 ? ui.box({ grow: 1 - part }) : null,
+  ])
+}
+
+function pace(row, checked, dates) {
+  if (row.reset && row.reset <= Date.now()) return { status: "Reset due" }
+  const left = checked && row.reset ? row.reset - checked : 0
   const length = windowLength(row.label)
-  if (left <= 0 || (length && left > length)) return []
+  const timeLeft = length && left > 0 && left <= length ? left / length * 100 : null
+  if (row.remaining === 0) return { status: "Limit reached", timeLeft }
+  if (left <= 0 || (length && left > length)) return {}
 
-  const hints = []
-  if (left >= hour) {
-    const daily = left >= day
-    const allowance = row.remaining * (daily ? day : hour) / left
-    hints.push(metric("Budget", points(allowance) + (daily ? " pts/day" : " pts/hour"),
-      "Percentage points you can use per " + (daily ? "day" : "hour") + " until reset at a steady pace."))
-  }
-
-  // With no known start time, use at least six hours of local observations.
+  const daily = left >= day
+  const allowance = row.remaining * (daily ? day : hour) / left
+  const budget = left >= hour ? points(allowance) + (daily ? " pts/day" : " pts/hour") : null
   const first = row.history?.[0]
   const elapsed = length ? length - left : first ? checked - first.checked : 0
   const used = length ? 100 - row.remaining : first ? first.remaining - row.remaining : 0
   const enough = elapsed >= (length ? Math.min(length / 10, 6 * hour) : 6 * hour)
   const empty = enough && used > 0 ? checked + elapsed * row.remaining / used : null
   if (empty && empty < row.reset && empty > Date.now()) {
-    hints.push(metric("Est. empty", dates.Date(Math.round(empty), "monthDayTime"),
-      length ? "If average use since the start of this window continues."
-        : "If average use since " + dates.Date(first.checked, "monthDayTime") + " continues."))
-  } else if (length) {
-    const early = row.remaining <= left / length * 100 - 1
-    hints.push(metric("Pace", early ? "May run out early" : "On track",
-      Math.round(left / length * 100) + "% of time left at the last check"))
+    return { budget, timeLeft, estimate: dates.Date(Math.round(empty), "monthDayTime"),
+      help: length ? "If average use since the start of this window continues."
+        : "If average use since " + dates.Date(first.checked, "monthDayTime") + " continues." }
   }
-  return hints
+  if (!length) return { budget }
+  return { budget, timeLeft, status: row.remaining <= timeLeft - 1 ? "May run out early" : "On track",
+    help: percent(timeLeft) + " of time left at the last check" }
 }
 
-function trend(row, dates) {
+function history(row, dates, width) {
   const samples = row.history
   if (!samples || samples.length < 2) return null
   const first = samples[0]
   const last = samples[samples.length - 1]
+  const span = last.checked - first.checked
+  if (span <= 0) return null
   const spent = first.remaining - last.remaining
-  const change = spent === 0 ? "Unchanged" : points(Math.abs(spent)) + (spent > 0 ? " pts used" : " pts added")
-  const span = Math.floor((last.checked - first.checked) / 60000)
-  const duration = span >= 60 ? Math.floor(span / 60) + "h" : span ? span + "m" : "<1m"
-  return ui.row({ w: "full", align: "center", gap: 10,
-    help: samples.length + " checks · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(last.checked, "monthDayTime"),
-  }, [
-    ui.col({ grow: 1, minW: 0, w: 0 }, [
-      ui.chart({ kind: "sparkline", height: 20, range: [0, 100],
-        series: [{ name: "Remaining (%)", color: "icon-base", values: samples.map(sample => sample.remaining) }],
-      }),
+  const amount = points(Math.abs(spent))
+  const change = spent === 0 ? "Unchanged"
+    : amount + (amount === "1" ? " pt" : " pts") + (spent > 0 ? " used" : " added")
+  const minutes = Math.floor(span / 60000)
+  const duration = minutes >= 60 ? Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "")
+    : minutes ? minutes + "m" : "<1m"
+  const help = samples.length + " checks · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(last.checked, "monthDayTime")
+  const summary = metric("Last " + duration, change, help)
+  const values = samples.map(sample => sample.remaining)
+  const low = Math.min(...values)
+  const high = Math.max(...values)
+  if (low === high) return summary
+
+  // Keep the actual time between checks, including gaps while the client was closed.
+  const height = samples.length < 3 || high - low < 3 ? 26 : 48
+  const spanY = Math.max(5, high - low)
+  const pointsXY = samples.map(sample => [
+    3 + (width - 6) * (sample.checked - first.checked) / span,
+    4 + (height - 8) * (high - sample.remaining) / spanY,
+  ])
+  return ui.col({ w: "full", gap: 6, help }, [
+    summary,
+    ui.canvas({ key: "history", role: "img", label: help + ", " + change, help, w: "full", h: height, viewBox: [width, height], shapes: [
+      { kind: "line", from: [0, height - 1], to: [width, height - 1], width: 1, color: "border-weak" },
+      { kind: "polyline", points: pointsXY, width: 1.5, color: "icon-base", cap: "round" },
+      { kind: "circle", center: pointsXY[pointsXY.length - 1], radius: 2.5, fill: "icon-base" },
+    ] }),
+    ui.row({ w: "full", justify: "between" }, [
+      ui.text(dates.Date(first.checked, "time") + " · " + percent(first.remaining), micro),
+      ui.text(dates.Date(last.checked, "time") + " · " + percent(last.remaining), micro),
     ]),
-    ui.text(change + " · " + duration, { ...muted, tabular: true }),
   ])
 }
 
-function allowance(row, name, checked, dates, width, open, toggle, number) {
-  const suffix = row.label.slice(name.length).trim()
-  const title = name === "Gemini" ? "Monthly" : suffix === "weekly" ? "Weekly" : suffix || "Plan"
-  const label = number ? title + " " + number : title
-  if (row.status) {
-    const prefix = name === "Mistral" && suffix ? label + ": " : ""
-    return ui.text(prefix + row.status, { ...muted, px: 12, py: 9, wrap: true, w: "full" })
+function meter(remaining, timeLeft, width) {
+  const count = Math.min(100, Math.floor((width - 6) / 5))
+  const step = (width - 6) / count
+  const filled = remaining === 0 ? 0 : remaining === 100 ? count
+    : Math.min(count - 1, Math.max(1, Math.round(remaining * count / 100)))
+  const shapes = []
+  for (let i = 0; i < count; i++) {
+    const x = 1 + (i + 0.5) * step
+    const fill = i < filled
+    shapes.push({ kind: "line", from: [x, 21], to: [x + 4, 5], width: 2, cap: "round",
+      color: fill ? "icon-base" : "surface-3" })
   }
-  const exact = row.reset ? dates.Date(row.reset, "monthDayTimeZone") : ""
+  if (timeLeft != null) {
+    const x = 3 + (width - 6) * timeLeft / 100
+    shapes.push({ kind: "polygon", points: [[x - 3, 29], [x, 25], [x + 3, 29]], fill: "icon-base" })
+  }
+  return ui.canvas({ key: "remaining", w: "full", h: 30, viewBox: [width, 30], shapes,
+    help: timeLeft == null ? "Remaining quota" : "Triangle: " + percent(timeLeft) + " of time left at the last check" })
+}
+
+function detail(row, checked, dates, width) {
+  const { status, estimate, help, timeLeft, budget } = pace(row, checked, dates)
   const time = resetTime(row.reset)
-  const value = percent(row.remaining)
-  const barW = Math.min(88, Math.floor(width * 0.18))
-  const children = [
-    ui.row({
-      role: "button", focusable: true, w: "full", h: 34, px: 10, gap: 8, align: "center",
-      hover: "surface-hover", press: "surface-press", onPress: toggle,
-      label: (open ? "Collapse " : "Expand ") + row.label + (number ? " " + number : "") + ", " + value + " left",
-      help: exact ? "Resets " + exact : row.label,
-    }, [
-      ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
-      ui.text(label, { ...line, grow: 1, shrink: true, minW: 0, truncate: true }),
-      time && width >= 300 ? ui.text(time, { ...muted, tabular: true }) : null,
-      width >= 240 ? ui.box({ w: barW, h: 3, radius: 1.5, fill: "surface-3", shrink: false },
-        row.remaining > 0 ? [ui.box({ w: Math.max(2, Math.round(barW * row.remaining / 100)), h: 3,
-          radius: 1.5, fill: "surface-inverse" })] : []) : null,
-      ui.row({ w: 40, justify: "end", shrink: false }, [
-        ui.text(value, { ...line, weight: "medium", tabular: true, noWrap: true }),
+  const message = estimate && width >= 255 ? "Est. empty " + estimate : status
+  return ui.col({ w: "full", gap: 10, px: 6, pb: 14 }, [
+    ui.row({ w: "full", gap: 6, align: "center" }, [
+      ui.text(percent(row.remaining), { ...line, weight: "medium", size: 23, lineHeight: 28, tracking: -0.5, tabular: true }),
+      ui.text("left", { ...line, color: "text-muted", grow: 1, noWrap: true }),
+      message ? ui.text(message, { ...muted, color: "text-chrome", help, shrink: true, minW: 0, wrap: true, textAlign: "end" }) : null,
+    ]),
+    ui.col({ w: "full", gap: 3 }, [
+      meter(row.remaining, timeLeft, width),
+      timeLeft == null ? null : ui.row({ gap: 5, align: "center" }, [
+        ui.canvas({ w: 8, h: 6, shapes: [{ kind: "polygon", points: [[1, 5], [4, 1], [7, 5]], fill: "icon-base" }] }),
+        ui.text(percent(timeLeft) + " of " + (windowLength(row.label) === 7 * day ? "week" : "window") + " left", micro),
       ]),
     ]),
-  ]
-  if (open) {
-    const details = []
-    if (row.reset) {
-      if (width < 300) details.push(metric("Time left", time))
-      details.push(metric("Resets", dates.Date(row.reset, "monthDayTime"), exact))
-    } else {
-      details.push(metric("Resets", "Unknown"))
-    }
-    details.push(...budget(row, checked, dates), trend(row, dates))
-    children.push(ui.col({ w: "full", pl: width < 300 ? 10 : 30, pr: 10, py: 9, gap: 6, fill: "surface-1" }, details))
-  }
-  return ui.col({ w: "full" }, children)
+    estimate && width < 255 ? metric("Est. empty", estimate, help) : null,
+    metric(time && time !== "Reset due" ? "Resets in " + time : "Resets",
+      row.reset ? dates.Date(row.reset, "monthDayTime") : "Unknown",
+      row.reset ? dates.Date(row.reset, "monthDayTimeZone") : undefined),
+    budget ? metric("Budget", budget, "Percentage points available at a steady pace until reset.") : null,
+    history(row, dates, width),
+  ])
 }
 
-function providerSection(name, rows, active, checked, dates, width, selected, toggle) {
+const logos = { ChatGPT: "quota-openai", Gemini: "quota-google-ai-plan", Mistral: "quota-mistral" }
+
+function allowance(row, name, number, current, open, panel, toggle) {
+  const { checked, dates, width } = panel
   const title = name === "Gemini" ? "Gemini Ultra" : name
-  const items = []
-  for (const row of rows) {
-    if (items.length) items.push(ui.box({ w: "full", h: 0.5, fill: "border-weak" }))
-    const matches = rows.filter(other => other.label === row.label)
-    const number = matches.length > 1 ? matches.indexOf(row) + 1 : 0
-    items.push(allowance(row, name, checked, dates, width, selected === row, () => toggle(row, number), number))
-  }
-  return ui.col({ key: name, w: "full", gap: 4 }, [
-    ui.row({ w: "full", h: 20, align: "center", gap: 8 }, [
-      ui.text(title, { ...muted, grow: 1, color: active ? "text-chrome" : "text-muted" }),
-      active ? ui.text("Current chat", { ...micro, color: "text-faint" }) : null,
-    ]),
-    ui.col({ w: "full", radius: 6, clip: true, fill: "bg-base", border: "border-base", borderWidth: 0.5, pad: 0.5 }, items),
+  const suffix = name === "Gemini" ? "Monthly" : row.label.slice(name.length).trim()
+  const period = number ? (suffix || "Plan") + " " + number : suffix === "weekly" ? "Weekly" : suffix
+  const time = resetTime(row.reset)
+  const exact = row.reset ? dates.Date(row.reset, "monthDayTimeZone") : ""
+  const narrow = width < 285
+  const stacked = !open && width < 232
+  const identity = [
+    ui.icon(logos[name], { size: 18, color: open ? "icon-base" : "icon-weak" }),
+    ui.text(title, { ...line, weight: "medium", shrink: width < 186, minW: 0, truncate: true }),
+    period && (!stacked || row.status) ? ui.text(period, { ...muted, shrink: true, minW: 0, truncate: true }) : null,
+  ]
+  if (row.status) return ui.col({ w: "full", px: 6, py: 12, gap: 4, fill: open ? "surface-1" : undefined, radius: 6 }, [
+    ui.row({ w: "full", gap: 6, align: "center" }, identity),
+    ui.text(row.status, { ...muted, wrap: true, w: "full" }),
   ])
+  const value = percent(row.remaining)
+  const label = row.label + (number ? " " + number : "")
+  const countdown = !time ? "Reset unknown" : time === "Reset due" ? time : "Resets in " + time
+  const summary = ui.col({
+    role: "button", focusable: true, w: "full", py: 12, px: 6, gap: 8, radius: 6,
+    hover: "surface-hover", press: "surface-press", onPress: toggle,
+    label: (open ? "Collapse " : "Expand ") + label + ", " + value + " left, " + countdown + (current ? ", current provider" : ""),
+    help: exact ? "Resets " + exact : row.label,
+  }, [
+    ui.row({ w: "full", align: "center", gap: 6 }, [
+      ...identity, ui.box({ grow: 1 }),
+      open && current && !narrow ? ui.text("Current provider", micro) : null,
+      !open && !narrow ? ui.text(time || "—", { ...muted, tabular: true, help: countdown }) : null,
+      open ? null : ui.row({ w: 42, shrink: false, justify: "end" }, [
+        ui.text(value, { ...line, weight: "medium", tabular: true, noWrap: true }),
+      ]),
+      ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
+    ]),
+    !open ? track(row.remaining) : null,
+    !open && narrow ? ui.text((stacked && period ? period + " · " : "") + countdown,
+      { ...muted, tabular: true, wrap: true, w: "full" }) : null,
+  ])
+  return ui.col({ key: label, w: "full" }, [summary, open ? detail(row, checked, dates, width) : null])
 }
 
 module.exports = plugin.defineWindow(ctx => {
@@ -300,28 +352,42 @@ module.exports = plugin.defineWindow(ctx => {
         : minutes === 0 ? "Checked just now" : "Checked " + minutes + " min ago"
       const width = props.width || 440
       const pad = width < 380 ? 14 : 20
+      if (!state.rows.length) return ui.row({ w: "full", px: pad, py: 14, gap: 8, align: "center" }, [
+        ui.text(updated, { ...line, grow: 1, shrink: true, minW: 0, wrap: true }),
+        refreshButton(state),
+      ])
+      const panel = { checked: state.checked, dates, width: Math.max(120, width - 2 * pad) }
       const sections = []
       const scope = session.id + ":" + active
       if (selection?.scope !== scope) selection = null
-      const selected = selection
-        ? state.rows.filter(row => row.label === selection.label)[selection.index]
-        : lowest(state.rows.filter(row => active && row.label.startsWith(active)))
+      const primary = lowest(state.rows.filter(row => active && row.label.startsWith(active)))
+      const selected = selection ? state.rows.filter(row => row.label === selection.label)[Math.max(0, selection.number - 1)] : primary
+      if (selection?.label && !selected) {
+        const label = selection.label + (selection.number ? " " + selection.number : "")
+        sections.push(ui.text(label + " is no longer reported.", { ...muted, px: 6, py: 10, wrap: true, w: "full" }))
+      }
       const toggle = (row, number) => {
-        selection = { scope, label: selected === row ? null : row.label, index: number ? number - 1 : 0 }
+        selection = { scope, label: selected === row ? null : row.label, number }
         changed.Fire()
       }
       for (const name of order) {
         const rows = state.rows.filter(row => row.label.startsWith(name))
-        if (rows.length) sections.push(providerSection(name, rows, name === active, state.checked, dates, width, selected, toggle))
+        const ordered = name === active && primary ? [primary, ...rows.filter(row => row !== primary)] : rows
+        for (const row of ordered) {
+          const matches = rows.filter(other => other.label === row.label)
+          const number = matches.length > 1 ? matches.indexOf(row) + 1 : 0
+          if (sections.length) sections.push(ui.box({ w: "full", h: 0.5, fill: "border-weak" }))
+          sections.push(allowance(row, name, number, name === active, row === selected, panel, () => toggle(row, number)))
+        }
       }
       return ui.col({ key: "quota-details", w: "full", h: "full", pt: props.placement === "mobile" ? 0 : 6 }, [
-        ui.row({ w: "full", align: "center", px: pad, pt: 8, pb: 4, gap: 6 }, [
-          ui.text("Remaining", { ...line, weight: "medium", grow: 1 }),
-          ui.text(updated, { ...micro, shrink: true, minW: 0, truncate: true }),
-          refreshButton(state),
+        ui.col({ key: "quota-scroll", w: "full", grow: 1, minH: 0, shrink: true, scrollY: true }, [
+          ui.col({ w: "full", px: pad - 6, pt: 2, gap: 2, pb: 12 }, sections),
         ]),
-        ui.col({ key: "quota-scroll", w: "full", grow: 1, minH: 0, scrollY: true }, [
-          ui.col({ w: "full", px: pad, pt: 4, gap: 12, pb: 18 }, sections),
+        ui.box({ w: "full", h: 0.5, fill: "border-weak", shrink: false }),
+        ui.row({ w: "full", align: "center", pl: pad, pr: pad - 6, py: 6, gap: 6, shrink: false }, [
+          ui.text(updated, { ...muted, grow: 1, shrink: true, minW: 0, truncate: true }),
+          refreshButton(state),
         ]),
       ])
     },

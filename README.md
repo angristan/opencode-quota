@@ -8,9 +8,12 @@ Compact headers show just the icon. Hover for the allowance and reset time, or c
 **Quota** in the right sidebar. You can also choose **+ → Quota** there.
 Refreshing the panel updates the header too.
 
-The Quota panel lists allowances by provider. It opens the current provider’s
-lowest remaining allowance by default. Click any row for its exact reset time,
-budget and history, or click it again to collapse it. Hover for the time zone.
+The Quota panel opens the current provider’s lowest remaining allowance first.
+Each bright slash represents a share of the remaining quota. For weekly and
+five-hour limits, the triangle marks how much time is left in the window.
+If the slashes stop short of the triangle, you’ve used quota faster than an
+even pace. Click another allowance to see its details, or the open one to
+collapse it. Hover over the reset date for the time zone.
 
 - **Budget** divides the remaining percentage points by the time until reset.
   It switches to an hourly rate during the last day and disappears in the last hour.
@@ -20,8 +23,12 @@ budget and history, or click it again to collapse it. Hover for the time zone.
   Other budgets need at least six hours of local observations in the same period.
 - **May run out early** flags a gap of at least one percentage point between
   quota left and time left in a known window when no date estimate is shown.
-- The small chart plots remaining quota from oldest to newest, one point per
-  saved check. Hover over it for the time span. Gaps between checks can vary.
+- The chart plots remaining quota against local time, spacing checks by the
+  time between them. The vertical scale adjusts to the observed range.
+  When all readings are equal, the panel shows “Unchanged” and the duration.
+
+The monochrome provider icons come from [OpenCode v2.6.7](https://github.com/anomalyco/opencode/tree/v2.6.7/packages/ui/src/assets/icons/provider)
+([MIT license](LICENSE.icons)).
 
 ## Local setup
 
