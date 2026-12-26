@@ -1,4 +1,7 @@
-export type Row = { label: string; remaining?: number; reset?: number; status?: string }
+import type { Plugin } from "@opencode/plugin"
+import { withHistory, type Sample } from "./history"
+
+export type Row = { label: string; remaining?: number; reset?: number; status?: string; history?: Sample[] }
 type Provider = "google-ai-plan" | "mistral"
 type Credential = (id: Provider) => Promise<string | undefined>
 const endpoints = {
@@ -60,7 +63,8 @@ export async function collect(credential: Credential, codex?: () => Promise<Row[
 }
 
 // Share a single request across windows at this location.
-export function cached(load: () => Promise<Row[]>, now = Date.now) {
+export function cached(load: () => Promise<Row[]>, now = Date.now,
+  record?: (rows: Row[], checked: number) => Promise<Row[]>) {
   type Snapshot = { checked: number; rows: Row[] }
   let pending: Promise<Snapshot> | undefined
   let last: Snapshot | undefined
@@ -69,7 +73,53 @@ export function cached(load: () => Promise<Row[]>, now = Date.now) {
     const time = now()
     if (last && time - last.checked < (refresh ? 10_000 : 300_000) &&
         !last.rows.some(r => r.reset && r.reset > last!.checked && r.reset <= time)) return Promise.resolve(last)
-    pending = load().then(rows => last = { checked: now(), rows }).finally(() => { pending = undefined })
+    pending = load().then(async rows => {
+      const checked = now()
+      return last = { checked, rows: record ? await record(rows, checked) : rows }
+    }).finally(() => { pending = undefined })
     return pending
+  }
+}
+
+export function createSummary(ctx: Pick<Plugin.Context, "integration" | "options" | "storage">,
+  plan?: () => Promise<Row[]>, request = fetch, now = Date.now) {
+  const codex = ctx.options.codexConnection
+  const active = async (id: Provider) => {
+    try {
+      const connection = await ctx.integration.connection.active(id)
+      return connection?.type === "credential" ? connection : undefined
+    } catch {
+      return null
+    }
+  }
+  let cache: { scope: string; read: ReturnType<typeof cached> } | undefined
+  return async (refresh: boolean) => {
+    // A login change must also invalidate any cached or in-flight summary.
+    const [google, mistral] = await Promise.all([active("google-ai-plan"), active("mistral")])
+    const scope = JSON.stringify({ google: google && google.id, mistral: mistral && mistral.id })
+    if (cache?.scope === scope) return cache.read(refresh)
+
+    const connections = { "google-ai-plan": google, mistral }
+    const credential: Credential = async id => {
+      const connection = connections[id]
+      if (connection === null) throw new Error("Unavailable")
+      if (!connection) return
+      const value = await ctx.integration.connection.resolve(connection)
+      if (id === "google-ai-plan" && value?.type === "oauth" && value.methodID === "google") return value.access
+      if (id === "mistral" && value?.type === "key") return value.key
+    }
+    const ids: Record<string, string | undefined> = {
+      ChatGPT: typeof codex === "string" ? codex : undefined,
+      Gemini: google?.id,
+      Mistral: mistral?.id,
+    }
+    const read = cached(() => collect(credential, plan, request), now, (rows, checked) =>
+      Promise.all(rows.map(row => {
+        // Two unnamed ChatGPT windows lack a stable budget identity.
+        if (rows.some(other => other !== row && other.label === row.label)) return row
+        return withHistory(ctx.storage, ids[row.label.split(" ")[0]], row, checked)
+      })))
+    cache = { scope, read }
+    return read(refresh)
   }
 }

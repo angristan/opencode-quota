@@ -5,14 +5,24 @@ It shows the lowest remaining percentage for the current conversation’s provid
 Expand it to see all allowances and reset times, with that provider first.
 Outside a conversation, the summary shows the lowest percentage across providers.
 
-In a conversation, choose **+ → Quota** in the right sidebar or use **Open quota
-details** in the expanded left sidebar. Refreshing either view updates both.
-The **Quota** tab shows when each allowance resets and when the
-plugin last checked. Hover over a reset time to see the time zone.
+Click the percentage in the right sidebar’s tab bar to open **Quota** for the
+current chat. You can also choose **+ → Quota** or use **Open quota details**
+in the expanded left sidebar. Refreshing any view updates them all.
 
-For weekly and five-hour limits, **May run out early** means the percentage of
-quota left was at least one percentage point below the percentage of time left
-at the last check. This assumes steady use. Monthly budgets have no pacing hint.
+The comparison shows the lowest available percentage for each provider.
+Allowances differ in size and reset schedule, so equal percentages can buy
+different amounts of work. Hover over a reset time to see the time zone.
+
+- **Budget** divides the remaining percentage points by the time until reset.
+  It switches to an hourly rate during the last day and disappears in the last hour.
+- **Est. empty** appears when steady use would exhaust an allowance before
+  reset. The estimate uses average consumption since the window began. It
+  needs six hours of a weekly window or 30 minutes of a five-hour window.
+  Other budgets need at least six hours of local observations in the same period.
+- **May run out early** flags a gap of at least one percentage point between
+  quota left and time left in a known window when no date estimate is shown.
+- The small chart plots remaining quota from oldest to newest, one point per
+  saved check. Hover over it for the time span. Gaps between checks can vary.
 
 ## Local setup
 
@@ -41,10 +51,22 @@ The CLI account can differ from the OpenCode account. The plugin calls
 [`account/rateLimits/read`](https://developers.openai.com/codex/app-server/)
 over stdio. It never opens the Codex credentials file.
 
+## Refresh and history
+
 The GUI checks once a minute while loaded. The server caches a summary in
 memory for five minutes per location. The refresh button can request fresh
-data after ten seconds. Anyone with access to the server's plugin RPC can see
-the summary. The plugin stores no credentials or usage history.
+data after ten seconds. A cached response adds no chart points.
+
+Each chart shows up to 24 hours for one connection, allowance and reset
+period. The plugin saves the first reading in OpenCode’s local plugin storage,
+then samples at most once every 30 minutes. The chart includes the latest live
+reading and appears after the second check. Old samples are pruned on the next
+successful read of that allowance, so disconnected accounts can retain data.
+The optional CLI reader has no stable connection ID and skips history.
+
+Anyone with access to the server’s quota RPC can see current percentages,
+reset times and recent readings. The plugin uses OpenCode connection IDs as
+local storage keys. It saves no tokens or conversation content.
 
 ## Verify
 

@@ -2,26 +2,24 @@ import { Plugin } from "@opencode/plugin"
 import { Schema } from "effect"
 import { selectPlan } from "./plan"
 import { readCodex } from "./codex"
-import { cached, collect } from "./quota"
+import { createSummary } from "./quota"
 
 const Row = Schema.Struct({
   label: Schema.String,
   remaining: Schema.optionalKey(Schema.Number),
   reset: Schema.optionalKey(Schema.Number),
   status: Schema.optionalKey(Schema.String),
+  history: Schema.optionalKey(Schema.Array(Schema.Struct({
+    checked: Schema.Number,
+    remaining: Schema.Number,
+  }))),
 })
 
 export default Plugin.define({
   id: "local-quota",
   async setup(ctx) {
     const plan = selectPlan(ctx.integration, ctx.options, readCodex)
-    const read = cached(() => collect(async id => {
-      const connection = await ctx.integration.connection.active(id)
-      if (!connection || connection.type !== "credential") return
-      const value = await ctx.integration.connection.resolve(connection)
-      if (id === "google-ai-plan" && value?.type === "oauth" && value.methodID === "google") return value.access
-      if (id === "mistral" && value?.type === "key") return value.key
-    }, plan))
+    const read = createSummary(ctx, plan)
     await ctx.rpc.register({
       id: "local-quota",
       methods: {

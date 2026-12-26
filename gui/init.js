@@ -25,6 +25,11 @@ function toneFor(remaining) {
   return remaining <= 10 ? "danger" : remaining <= 25 ? "warning" : "accent"
 }
 
+function ink(remaining, normal = "text-strong") {
+  const tone = toneFor(remaining)
+  return tone === "accent" ? normal : "status-" + tone
+}
+
 function quotaRow(row, dates) {
   const cells = [ui.text(row.label, {
     size: 12, color: "text-base", minW: 0, grow: 1, shrink: true, truncate: true,
@@ -37,7 +42,7 @@ function quotaRow(row, dates) {
   const tone = toneFor(row.remaining)
   if (row.reset) cells.push(ui.text(resetTime(row.reset), { ...muted, help: dates.Date(row.reset, "monthDayTimeZone") }))
   cells.push(ui.text(percent(row.remaining), {
-    size: 12, weight: "medium", color: tone === "accent" ? "text-strong" : "status-" + tone,
+    size: 12, weight: "medium", color: ink(row.remaining),
   }))
   return ui.col({ w: "full", gap: 4 }, [
     ui.row(line, cells),
@@ -63,20 +68,89 @@ function providerName(session) {
   return null
 }
 
-// Compare the most recent snapshot to even consumption over a fixed window.
-// Monthly budgets expose an end date but don't tell us when the period began.
-function pace(row, checked) {
-  const week = row.label === "ChatGPT weekly" || row.label === "Mistral Vibe week"
-  const short = row.label === "ChatGPT 5h" || row.label === "Mistral Vibe 5h"
-  if ((!week && !short) || !checked || !row.reset || row.reset <= Date.now() || row.remaining === 0) return null
-  const left = (row.reset - checked) / ((week ? 168 : 5) * 3600000)
-  if (left <= 0 || left > 1) return null
-  const delta = row.remaining - left * 100
-  const label = delta <= -1 ? "May run out early" : "On track"
-  return ui.text(label + " · " + Math.round(left * 100) + "% of time left", {
-    ...muted, wrap: true, color: delta <= -1 ? "status-warning" : "text-muted",
-    help: "Compares the percentage left with the time left in this window at the last check.",
-  })
+const hour = 3600000
+const day = 24 * hour
+
+function points(n) {
+  return n > 0 && n < 0.1 ? "<0.1" : String(Math.round(n * 10) / 10)
+}
+
+function windowLength(label) {
+  if (label === "ChatGPT weekly" || label === "Mistral Vibe week") return 7 * day
+  if (label === "ChatGPT 5h" || label === "Mistral Vibe 5h") return 5 * hour
+  return null
+}
+
+function budget(row, checked, dates) {
+  if (!checked || !row.reset || row.reset <= Date.now() || row.remaining === 0) return []
+  const left = row.reset - checked
+  const length = windowLength(row.label)
+  if (left <= 0 || (length && left > length)) return []
+
+  const hints = []
+  if (left >= hour) {
+    const daily = left >= day
+    const allowance = row.remaining * (daily ? day : hour) / left
+    hints.push(ui.text("Budget · " + points(allowance) + (daily ? " pts/day" : " pts/hour"), {
+      ...muted, help: "Percentage points you can use per " + (daily ? "day" : "hour") + " until reset at a steady pace.",
+    }))
+  }
+
+  // Use the entire window when known. Otherwise only project from observations
+  // in this billing period, after at least six hours of recorded usage.
+  const first = row.history?.[0]
+  const elapsed = length ? length - left : first ? checked - first.checked : 0
+  const used = length ? 100 - row.remaining : first ? first.remaining - row.remaining : 0
+  const enough = elapsed >= (length ? Math.min(length / 10, 6 * hour) : 6 * hour)
+  const empty = enough && used > 0 ? checked + elapsed * row.remaining / used : null
+  if (empty && empty < row.reset && empty > Date.now()) {
+    hints.push(ui.text("Est. empty · " + dates.Date(Math.round(empty), "monthDayTime"), {
+      ...muted, wrap: true, color: "status-warning",
+      help: length ? "If average use since the start of this window continues."
+        : "If average use since " + dates.Date(first.checked, "monthDayTime") + " continues.",
+    }))
+  } else if (length) {
+    const early = row.remaining <= left / length * 100 - 1
+    hints.push(ui.text((early ? "May run out early" : "On track") + " · " + Math.round(left / length * 100) + "% of time left", {
+      ...muted, wrap: true, color: early ? "status-warning" : "text-muted",
+      help: "Compares the percentage left with the time left in this window at the last check.",
+    }))
+  }
+  return hints
+}
+
+function trend(row, dates) {
+  const samples = row.history
+  if (!samples || samples.length < 2) return null
+  const first = samples[0]
+  const last = samples[samples.length - 1]
+  const spent = first.remaining - last.remaining
+  const change = spent === 0 ? "Unchanged" : points(Math.abs(spent)) + (spent > 0 ? " pts used" : " pts added")
+  return ui.row({ w: "full", align: "center", gap: 10,
+    help: "Remaining quota by check · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(last.checked, "monthDayTime"),
+  }, [
+    ui.col({ grow: 1, minW: 0, w: 0 }, [
+      ui.chart({ kind: "sparkline", height: 24, range: [0, 100],
+        series: [{ name: "Remaining (%)", values: samples.map(sample => sample.remaining) }],
+      }),
+    ]),
+    ui.text(change + " · " + samples.length + " checks", muted),
+  ])
+}
+
+function comparison(groups) {
+  return ui.col({ w: "full", gap: 6 }, [
+    ui.text("Lowest remaining by provider", muted),
+    ui.row({ w: "full", gap: 8 }, groups.map(({ name, rows }) => {
+      const best = lowest(rows)
+      return ui.col({ grow: 1, w: 0, minW: 0, gap: 3, help: best?.label || rows[0]?.status }, [
+        ui.text(name, { ...muted, truncate: true }),
+        ui.text(best ? percent(best.remaining) : "—", {
+          size: 14, weight: "medium", tabular: true, color: best ? ink(best.remaining) : "text-muted",
+        }),
+      ])
+    })),
+  ])
 }
 
 function resetLabel(reset, dates, shared) {
@@ -100,14 +174,13 @@ function detailRow(row, name, checked, dates, sharedReset) {
     ui.row({ w: "full", align: "center", gap: 6 }, [
       ui.text(label, { grow: 1, size: 13, color: "text-base" }),
       ui.text(percent(row.remaining) + " left", {
-        size: 13, weight: "medium", color: tone === "accent" ? "text-strong" : "status-" + tone,
+        size: 13, weight: "medium", color: ink(row.remaining),
       }),
     ]),
     ui.progressBar({ value: row.remaining, tone, height: 6, w: "full" }),
   ]
   if (row.reset && !sharedReset) content.push(resetLabel(row.reset, dates, false))
-  const comparison = pace(row, checked)
-  if (comparison) content.push(comparison)
+  content.push(...budget(row, checked, dates), trend(row, dates))
   return ui.col({ w: "full", gap: 6 }, content)
 }
 
@@ -212,6 +285,31 @@ module.exports = plugin.defineWindow(ctx => {
     render(_, props) { return sidebar(stateFor(props.server)) },
   })
 
+  ctx.AddSlot({
+    id: "quota-indicator", at: "session.panel.end",
+    render(_, props) {
+      if (props.pane !== "side") return null
+      const session = sessions.Routed()
+      const name = providerName(session)
+      if (!name || session.id !== props.sessionId) return null
+      const state = stateFor(session.serverId)
+      const rows = state.rows.filter(row => row.label.startsWith(name))
+      const best = lowest(rows)
+      const text = best ? percent(best.remaining) : state.pending ? "…" : "—"
+      const label = best ? best.label + " · " + text + " left"
+        : name + " · " + (state.pending ? "Checking quotas" : rows[0]?.status || "Unavailable")
+      const reset = best?.reset ? " · Resets " + dates.Date(best.reset, "monthDayTimeZone") : ""
+      return ui.row({ ...button, gap: 5, label, help: label + reset + " · Open quota details",
+        onPress: () => layout.OpenPanel("details", { sessionId: session.id }),
+      }, [
+        best ? ui.progressCircle({ appearance: "indicator", size: 15, strokeWidth: 2,
+          percentage: best.remaining, progress: ink(best.remaining, "accent"), overlay: "surface-press",
+        }) : ui.icon("window-analytics", { size: 14, color: "icon-weak" }),
+        ui.text(text, { size: 12, weight: "medium", tabular: true, color: best ? ink(best.remaining) : "text-muted" }),
+      ])
+    },
+  })
+
   ctx.AddPanel({
     id: "details", title: "Quota", icon: "window-analytics", pane: "side",
     description: "Subscription allowances and reset times",
@@ -226,10 +324,10 @@ module.exports = plugin.defineWindow(ctx => {
       const minutes = Math.max(0, Math.floor((Date.now() - state.checked) / 60000))
       const updated = state.pending ? "Checking quotas…" : !state.checked ? "Quota unavailable"
         : minutes === 0 ? "Checked just now" : "Checked " + minutes + " min ago"
-      const sections = []
-      for (const name of order) {
-        const rows = state.rows.filter(row => row.label.startsWith(name))
-        if (!rows.length) continue
+      const groups = order.map(name => ({ name, rows: state.rows.filter(row => row.label.startsWith(name)) }))
+        .filter(group => group.rows.length)
+      const sections = groups.length > 1 ? [comparison(groups)] : []
+      for (const { name, rows } of groups) {
         if (sections.length) sections.push(ui.box({ w: "full", h: 1, fill: "border-weak" }))
         sections.push(providerSection(name, rows, name === active, state.checked, dates))
       }

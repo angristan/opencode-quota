@@ -8,12 +8,14 @@ async function windowFixture(plan?: object[], checked = Date.now()) {
     text: (text, props) => ({ text, ...props }),
     icon: (icon, props) => ({ icon, ...props }),
     progressBar: props => props,
+    progressCircle: props => props,
+    chart: props => props,
     box: props => props,
     row: (props, children) => ({ ...props, children }),
     col: (props, children) => ({ ...props, children }),
   }
   const module = { exports: null as any }
-  let sidebar, panel, tick, pending
+  let sidebar, panel, indicator, tick, pending
   let session: { id: string; serverId: string; providerId?: string; usageProviderId?: string } | null = null
   const opened = []
   let offline = false
@@ -41,6 +43,11 @@ async function windowFixture(plan?: object[], checked = Date.now()) {
       } },
     })[name],
     AddSlot: spec => {
+      if (spec.at === "session.panel.end") {
+        expect(indicator).toBeUndefined()
+        indicator = spec
+        return
+      }
       expect(spec.at).toBe("sidebar.footer")
       expect(sidebar).toBeUndefined()
       sidebar = spec
@@ -57,6 +64,7 @@ async function windowFixture(plan?: object[], checked = Date.now()) {
   expect(JSON.stringify(render())).toContain("Checking quotas")
   await pending
   return { render, calls, tick, opened, finish: () => pending,
+    badge: (pane = "side", sessionId = "chat") => indicator.render({}, { pane, sessionId }),
     details: (sessionId = "chat") => panel.render({}, { sessionId }),
     fail: () => { offline = true },
     route: (providerId: string, usageProviderId?: string, serverId = "mini") => {
@@ -151,8 +159,15 @@ test("the left shortcut opens the right panel and both share the local request",
   await finish()
   const panel = JSON.stringify(details())
   expect(panel).toContain("Checked just now")
-  expect(panel.indexOf("Mistral")).toBeLessThan(panel.indexOf("Current chat"))
-  expect(panel.indexOf("Current chat")).toBeLessThan(panel.indexOf("ChatGPT"))
+  expect(panel).toContain("Lowest remaining by provider")
+  const body = details().children[1].children[0].children
+  const overview = body[0].children[1].children
+  expect(overview.map(column => column.children.map(cell => cell.text))).toEqual([
+    ["Mistral", "0%"], ["ChatGPT", "—"], ["Gemini", "<1%"],
+  ])
+  const sections = body.filter(section => section.key)
+  expect(sections.map(section => section.key)).toEqual(["Mistral", "ChatGPT", "Gemini"])
+  expect(sections[0].children[0].children[1].text).toBe("Current chat")
   expect(panel).toContain("Codex login required")
   expect(panel).toContain("72% left")
   expect(panel).toContain("<1% left")
@@ -178,15 +193,101 @@ test("pacing uses the check time and only known, unexpired windows", async () =>
   route("openai")
   const panel = JSON.stringify(details())
   expect(panel).toContain("Checked 3 min ago")
-  expect(panel).toContain("May run out early · 50% of time left")
+  expect(panel).toContain(`Est. empty · monthDayTime:${checked + 21 * hour}`)
+  expect(panel).toContain("Budget · 5.7 pts/day")
+  expect(panel).toContain("Budget · 20 pts/hour")
   expect(panel).toContain("On track · 60% of time left")
-  expect(panel.match(/of time left/g)).toHaveLength(2)
+  expect(panel.match(/of time left/g)).toHaveLength(1)
   expect(panel).toContain("Reset due")
   expect(panel).toContain("API: No quota data")
   expect(panel).toContain(`monthDayTime:${checked + 84 * hour}`)
   expect(panel).toContain(`monthDayTimeZone:${checked + 84 * hour}`)
   expect(panel).toContain('"tone":"warning"')
   expect(panel).toContain('"tone":"danger"')
+})
+
+test("the side tab indicator follows the routed provider and opens the quota panel", async () => {
+  const { route, badge, calls, opened } = await windowFixture([
+    { label: "ChatGPT 5h", remaining: 93 },
+    { label: "ChatGPT weekly", remaining: 77, reset: Date.now() + 86400000 },
+  ])
+  expect(badge()).toBeNull()
+  route("openai")
+  expect(badge("bottom")).toBeNull()
+  expect(badge("split")).toBeNull()
+  expect(badge("side", "other")).toBeNull()
+  expect(badge().label).toBe("ChatGPT weekly · 77% left")
+  expect(badge().help).toContain("monthDayTimeZone:")
+  expect(badge().children[0].percentage).toBe(77)
+  badge().onPress()
+  expect(opened).toEqual(["details"])
+  route("mistral")
+  expect(badge().children[0].percentage).toBe(0)
+  expect(badge().children[1].color).toBe("status-danger")
+  route("google-ai-plan")
+  expect(badge().children[1].text).toBe("<1%")
+  route("other")
+  expect(badge()).toBeNull()
+  expect(calls).toHaveLength(1)
+})
+
+test("tab indicator clears old readings while switching servers", async () => {
+  const { route, badge, finish, calls } = await windowFixture()
+  route("google-ai-plan")
+  expect(badge().label).toContain("Gemini")
+  route("openai", undefined, "local")
+  expect(badge().children[1].text).toBe("…")
+  await finish()
+  expect(badge().children[1].text).toBe("—")
+  expect(badge().help).toContain("Codex login required")
+  expect(calls.at(-1)[3]).toBe("local")
+})
+
+test("monthly projections require six hours of observations, chart covers actual samples", async () => {
+  const checked = Date.now()
+  const hour = 3600000
+  for (const hours of [1, 6]) {
+    const history = [{ checked: checked - hours * hour, remaining: 80 }, { checked, remaining: 60 }]
+    const { details, route } = await windowFixture([
+      { label: "Mistral Vibe", remaining: 60, reset: checked + 72 * hour, history },
+    ], checked)
+    route("mistral")
+    const panel = JSON.stringify(details())
+    expect(panel).toContain("Budget · 20 pts/day")
+    expect(panel).toContain("20 pts used · 2 checks")
+    expect(panel).toContain('"kind":"sparkline"')
+    expect(panel).toContain('"values":[80,60]')
+    if (hours === 6) expect(panel).toContain(`Est. empty · monthDayTime:${checked + 18 * hour}`)
+    else expect(panel).not.toContain("Est. empty")
+  }
+})
+
+test("only project exhaustion before reset and after enough usage time", async () => {
+  const checked = Date.now()
+  const hour = 3600000
+  const { details, route } = await windowFixture([
+    { label: "ChatGPT 5h", remaining: 45, reset: checked + 4.9 * hour },
+    { label: "ChatGPT weekly", remaining: 77, reset: checked + 2 * 24 * hour },
+  ], checked)
+  route("openai")
+  const panel = JSON.stringify(details())
+  expect(panel).toContain("May run out early · 98% of time left")
+  expect(panel).toContain("On track · 29% of time left")
+  expect(panel).not.toContain("Est. empty")
+  expect(panel).not.toContain("sparkline")
+})
+
+test("the first reading shows the budget without inventing a trend", async () => {
+  const checked = Date.now()
+  const { details, route } = await windowFixture([{
+    label: "ChatGPT weekly", remaining: 77, reset: checked + 6 * 86400000,
+    history: [{ checked, remaining: 77 }],
+  }], checked)
+  route("openai")
+  const panel = JSON.stringify(details())
+  expect(panel).toContain("Budget · 12.8 pts/day")
+  expect(panel).toContain(`Est. empty · monthDayTime:${Math.round(checked + 86400000 * 77 / 23)}`)
+  expect(panel).not.toContain("sparkline")
 })
 
 test("a failed refresh clears percentages and check time in both views", async () => {
