@@ -14,23 +14,20 @@ function percent(n) {
   return Math.floor(n) + "%"
 }
 
-function gauge(remaining) {
-  const center = [8, 9.5]
-  const color = remaining == null ? "icon-weak" : "icon-base"
-  // Sweep 240° clockwise from lower left through noon to lower right.
-  const start = 5 * Math.PI / 6
-  const sweep = 4 * Math.PI / 3
-  const shapes = [
-    { kind: "arc", center, radius: 6.5, startAngle: start, endAngle: start + sweep,
-      stroke: color, strokeWidth: 1.5, cap: "round" },
-  ]
-  if (remaining != null) {
-    const angle = start + sweep * remaining / 100
-    const tip = [center[0] + 4 * Math.cos(angle), center[1] + 4 * Math.sin(angle)]
-    shapes.push({ kind: "line", from: center, to: tip, width: 1.5, color, cap: "round" })
-    shapes.push({ kind: "circle", center, radius: 1.25, fill: color })
-  }
-  return ui.canvas({ w: 16, h: 16, shrink: false, viewBox: [16, 16], shapes })
+function slashes(theme, remaining) {
+  const ink = theme.Resolve("icon-base")
+  const alpha = parseInt(ink.slice(7) || "ff", 16)
+  const shapes = [0, 1, 2].map(i => {
+    const x = 0.8 + i * 3.7
+    if (remaining == null) return { kind: "circle", center: [x + 1.5, 8], radius: 0.9, fill: "icon-weak" }
+
+    // Each slash covers one third of the allowance. Keep empty strokes visible.
+    const fraction = Math.max(0, Math.min(1, remaining * 3 / 100 - i))
+    const opacity = Math.round(alpha * (0.22 + 0.78 * fraction))
+    const color = ink.slice(0, 7) + opacity.toString(16).padStart(2, "0")
+    return { kind: "line", from: [x, 12.5], to: [x + 3, 3.5], width: 1.6, color, cap: "round" }
+  })
+  return ui.canvas({ w: 12, h: 16, shrink: false, viewBox: [12, 16], shapes })
 }
 
 function resetTime(reset) {
@@ -200,6 +197,7 @@ module.exports = plugin.defineWindow(ctx => {
   const sessions = ctx.GetService("Sessions")
   const layout = ctx.GetService("Layout")
   const dates = ctx.GetService("I18n")
+  const theme = ctx.GetService("Theme")
   const changed = ctx.CreateSignal()
   let current = null
   let selection = null
@@ -261,10 +259,10 @@ module.exports = plugin.defineWindow(ctx => {
       const label = best ? best.label + " · " + text + " left"
         : name + " · " + (state.pending ? "Checking quotas" : rows[0]?.status || "Unavailable")
       const reset = best?.reset ? " · Resets " + dates.Date(best.reset, "monthDayTimeZone") : ""
-      return ui.row({ ...button, h: 28, radius: 6, gap: 8, label, help: label + reset + " · Open quota details",
+      return ui.row({ ...button, h: 28, radius: 6, gap: 6, label, help: label + reset + " · Open quota details",
         onPress: () => layout.OpenPanel("details", { sessionId: session.id }),
       }, [
-        gauge(best?.remaining),
+        slashes(theme, best?.remaining),
         // Match Context's rolling digits. The host lifts text-faint to muted in light mode.
         props.compact ? null : ui.metric({
           key: "quota-" + (best?.label || name), text, value: best?.remaining ?? 0, animate: !!best,
@@ -276,9 +274,9 @@ module.exports = plugin.defineWindow(ctx => {
   })
 
   ctx.AddPanel({
-    id: "details", title: "Quota", icon: "quota-gauge", pane: "side",
+    id: "details", title: "Quota", icon: "quota-slashes", pane: "side",
     description: "Subscription allowances and reset times",
-    mobile: { title: "Quota", kind: "menu", order: 65, icon: "quota-gauge" },
+    mobile: { title: "Quota", kind: "menu", order: 65, icon: "quota-slashes" },
     label(_, props) {
       const session = sessions.Routed()
       const name = providerName(session)
@@ -286,7 +284,7 @@ module.exports = plugin.defineWindow(ctx => {
         ? lowest(stateFor(session.serverId).rows.filter(row => row.label.startsWith(name)))
         : null
       return ui.row({ shrink: true, minW: 0, gap: 8, align: "center" }, [
-        gauge(best?.remaining),
+        slashes(theme, best?.remaining),
         ui.text("Quota", { ...line, color: "text-muted", truncate: true, shrink: true, minW: 0 }),
       ])
     },
