@@ -5,8 +5,10 @@ It shows the lowest remaining percentage for the current conversation’s provid
 Expand it to see all allowances and reset times, with that provider first.
 Outside a conversation, the summary shows the lowest percentage across providers.
 
-Click the percentage in the right sidebar’s tab bar to open **Quota** for the
-current chat. You can also choose **+ → Quota** or use **Open quota details**
+The colored ring before the context counter in the chat header shows the
+current provider’s quota even with both sidebars closed. Compact headers show
+just the ring. Hover for the allowance and reset time, or click to open
+**Quota**. You can also choose **+ → Quota** or use **Open quota details**
 in the expanded left sidebar. Refreshing any view updates them all.
 
 The comparison shows the lowest available percentage for each provider.

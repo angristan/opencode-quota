@@ -43,8 +43,9 @@ async function windowFixture(plan?: object[], checked = Date.now()) {
       } },
     })[name],
     AddSlot: spec => {
-      if (spec.at === "session.panel.end") {
+      if (spec.at === "session.header") {
         expect(indicator).toBeUndefined()
+        expect(spec.order).toBe(9)
         indicator = spec
         return
       }
@@ -64,7 +65,7 @@ async function windowFixture(plan?: object[], checked = Date.now()) {
   expect(JSON.stringify(render())).toContain("Checking quotas")
   await pending
   return { render, calls, tick, opened, finish: () => pending,
-    badge: (pane = "side", sessionId = "chat") => indicator.render({}, { pane, sessionId }),
+    badge: (props = {}) => indicator.render({}, { sessionId: "chat", active: true, ...props }),
     details: (sessionId = "chat") => panel.render({}, { sessionId }),
     fail: () => { offline = true },
     route: (providerId: string, usageProviderId?: string, serverId = "mini") => {
@@ -206,16 +207,16 @@ test("pacing uses the check time and only known, unexpired windows", async () =>
   expect(panel).toContain('"tone":"danger"')
 })
 
-test("the side tab indicator follows the routed provider and opens the quota panel", async () => {
+test("the header indicator follows the routed provider and opens the quota panel", async () => {
   const { route, badge, calls, opened } = await windowFixture([
     { label: "ChatGPT 5h", remaining: 93 },
     { label: "ChatGPT weekly", remaining: 77, reset: Date.now() + 86400000 },
   ])
   expect(badge()).toBeNull()
   route("openai")
-  expect(badge("bottom")).toBeNull()
-  expect(badge("split")).toBeNull()
-  expect(badge("side", "other")).toBeNull()
+  expect(badge({ active: false })).toBeNull()
+  expect(badge({ sessionId: "other" })).toBeNull()
+  expect(badge().children[1].text).toBe("77%")
   expect(badge().label).toBe("ChatGPT weekly · 77% left")
   expect(badge().help).toContain("monthDayTimeZone:")
   expect(badge().children[0].percentage).toBe(77)
@@ -231,7 +232,19 @@ test("the side tab indicator follows the routed provider and opens the quota pan
   expect(calls).toHaveLength(1)
 })
 
-test("tab indicator clears old readings while switching servers", async () => {
+test("compact headers keep the clickable quota ring and accessible percentage", async () => {
+  const { route, badge, opened } = await windowFixture()
+  route("mistral")
+  const compact = badge({ compact: true })
+  expect(compact.children.filter(Boolean)).toHaveLength(1)
+  expect(compact.children[0].percentage).toBe(0)
+  expect(compact.label).toBe("Mistral Vibe · 0% left")
+  expect(compact.help).toContain("monthDayTimeZone:")
+  compact.onPress()
+  expect(opened).toEqual(["details"])
+})
+
+test("header indicator clears old readings while switching servers", async () => {
   const { route, badge, finish, calls } = await windowFixture()
   route("google-ai-plan")
   expect(badge().label).toContain("Gemini")

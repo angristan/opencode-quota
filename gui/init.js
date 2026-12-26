@@ -286,9 +286,10 @@ module.exports = plugin.defineWindow(ctx => {
   })
 
   ctx.AddSlot({
-    id: "quota-indicator", at: "session.panel.end",
+    // OpenCode places the native context counter at order 10.
+    id: "quota-indicator", at: "session.header", order: 9,
     render(_, props) {
-      if (props.pane !== "side") return null
+      if (props.active === false) return null
       const session = sessions.Routed()
       const name = providerName(session)
       if (!name || session.id !== props.sessionId) return null
@@ -299,13 +300,17 @@ module.exports = plugin.defineWindow(ctx => {
       const label = best ? best.label + " · " + text + " left"
         : name + " · " + (state.pending ? "Checking quotas" : rows[0]?.status || "Unavailable")
       const reset = best?.reset ? " · Resets " + dates.Date(best.reset, "monthDayTimeZone") : ""
-      return ui.row({ ...button, gap: 5, label, help: label + reset + " · Open quota details",
+      return ui.row({ ...button, h: 28, radius: 6, gap: 8, label, help: label + reset + " · Open quota details",
         onPress: () => layout.OpenPanel("details", { sessionId: session.id }),
       }, [
-        best ? ui.progressCircle({ appearance: "indicator", size: 15, strokeWidth: 2,
-          percentage: best.remaining, progress: ink(best.remaining, "accent"), overlay: "surface-press",
+        best ? ui.progressCircle({ appearance: "compact", size: 16, strokeWidth: 1.5,
+          percentage: best.remaining, progress: ink(best.remaining, "accent"),
+          track: best.remaining === 0 ? "status-danger-bg" : "surface-4",
         }) : ui.icon("window-analytics", { size: 14, color: "icon-weak" }),
-        ui.text(text, { size: 12, weight: "medium", tabular: true, color: best ? ink(best.remaining) : "text-muted" }),
+        props.compact ? null : ui.text(text, {
+          size: 13, weight: 440, lineHeight: 20, tracking: -0.04, tabular: true,
+          color: best ? ink(best.remaining, "text-muted") : "text-muted",
+        }),
       ])
     },
   })
