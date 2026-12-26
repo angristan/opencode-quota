@@ -5,7 +5,7 @@ const line = { size: 13, weight: "regular", lineHeight: 16, tracking: -0.04, col
 const muted = { size: 12, weight: "regular", lineHeight: 16, tracking: -0.02, color: "text-muted" }
 const micro = { size: 11, weight: "regular", lineHeight: 14, tracking: 0.02, color: "text-muted" }
 const button = {
-  role: "button", focusable: true, cursor: "pointer", align: "center",
+  role: "button", focusable: true, align: "center",
   hover: "surface-hover", press: "surface-press", radius: 5, h: 26, px: 6,
 }
 
@@ -147,7 +147,7 @@ function allowance(row, name, checked, dates, width, open, toggle, number) {
   const barW = Math.min(88, Math.floor(width * 0.18))
   const children = [
     ui.row({
-      role: "button", focusable: true, cursor: "pointer", w: "full", h: 34, px: 10, gap: 8, align: "center",
+      role: "button", focusable: true, w: "full", h: 34, px: 10, gap: 8, align: "center",
       hover: "surface-hover", press: "surface-press", onPress: toggle,
       label: (open ? "Collapse " : "Expand ") + row.label + (number ? " " + number : "") + ", " + value + " left",
       help: exact ? "Resets " + exact : row.label,
@@ -304,10 +304,7 @@ module.exports = plugin.defineWindow(ctx => {
       return ui.row({ ...button, h: 28, radius: 6, gap: 8, label, help: label + reset + " · Open quota details",
         onPress: () => layout.OpenPanel("details", { sessionId: session.id }),
       }, [
-        best ? ui.progressCircle({ appearance: "compact", size: 16, strokeWidth: 1.5,
-          percentage: best.remaining, progress: "icon-base",
-          track: "surface-4",
-        }) : ui.icon("quota-gauge", { size: 14, color: "icon-weak" }),
+        ui.icon("quota-gauge", { size: 16, color: best ? "icon-base" : "icon-weak" }),
         props.compact ? null : ui.text(text, {
           size: 13, weight: 440, lineHeight: 20, tracking: -0.04, tabular: true,
           color: "text-muted",

@@ -22,7 +22,6 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
     text: (text, props) => ({ text, ...props }),
     icon: (icon, props) => ({ icon, ...props }),
     progressBar: props => props,
-    progressCircle: props => props,
     chart: props => props,
     box: (props, children) => ({ ...props, children }),
     row: (props, children) => ({ ...props, children }),
@@ -238,13 +237,14 @@ test("the header indicator follows the routed provider and opens the quota panel
   expect(badge().children[1].text).toBe("77%")
   expect(badge().label).toBe("ChatGPT weekly · 77% left")
   expect(badge().help).toContain("monthDayTimeZone:")
-  expect(badge().children[0].percentage).toBe(77)
+  expect(badge().children[0]).toMatchObject({ icon: "quota-gauge", size: 16, color: "icon-base" })
+  expect(badge().cursor).toBeUndefined()
   badge().onPress()
   expect(opened).toEqual(["details"])
   route("mistral")
-  expect(badge().children[0].percentage).toBe(0)
+  expect(badge().children[1].text).toBe("0%")
   expect(badge().children[1].color).toBe("text-muted")
-  expect(badge().children[0].progress).toBe("icon-base")
+  expect(badge().children[0].icon).toBe("quota-gauge")
   route("google-ai-plan")
   expect(badge().children[1].text).toBe("<1%")
   route("other")
@@ -252,12 +252,13 @@ test("the header indicator follows the routed provider and opens the quota panel
   expect(calls).toHaveLength(1)
 })
 
-test("compact headers keep the clickable quota ring and accessible percentage", async () => {
+test("compact headers keep the clickable quota gauge and accessible percentage", async () => {
   const { route, badge, opened } = await windowFixture()
   route("mistral")
   const compact = badge({ compact: true })
   expect(compact.children.filter(Boolean)).toHaveLength(1)
-  expect(compact.children[0].percentage).toBe(0)
+  expect(compact.children[0].icon).toBe("quota-gauge")
+  expect(compact.cursor).toBeUndefined()
   expect(compact.label).toBe("Mistral Vibe · 0% left")
   expect(compact.help).toContain("monthDayTimeZone:")
   compact.onPress()
@@ -273,6 +274,7 @@ test("the header, sidebar, chart and Quota tab use the neutral theme", async () 
   route("openai")
   press(render(), "Expand quotas")
   const views = JSON.stringify([render(), badge(), details()])
+  expect(views).not.toContain('"cursor":')
   expect(views).not.toMatch(/status-danger|status-warning|accent|text-interactive|window-analytics/)
   expect(views).toContain('"tone":"neutral"')
   expect(nodes(details()).find(item => item.kind === "sparkline").series[0].color).toBe("icon-base")
