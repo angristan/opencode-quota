@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { readPlan } from "./plan"
+import { readPlan, selectPlan } from "./plan"
 import { collect } from "./quota"
 
 function integration(methodID = "chatgpt-headless") {
@@ -69,4 +69,14 @@ test("error bodies and invalid percentages cannot become quota data", async () =
   const rows = await collect(async () => undefined, () => readPlan(integration(), "usage",
     (async () => { throw new Error("private diagnostic") }) as typeof fetch))
   expect(rows[0]).toEqual({ label: "ChatGPT", status: "Unavailable" })
+})
+
+test("only an absent connection option allows explicit CLI mode", async () => {
+  const cli = async () => [{ label: "CLI" }]
+  for (const codexConnection of ["", " ", null, 12, false, undefined]) {
+    const read = selectPlan(integration(), { codex: true, codexConnection }, cli)
+    expect(await read!()).toEqual([{ label: "ChatGPT", status: "Invalid connection" }])
+  }
+  expect(selectPlan(integration(), { codex: true }, cli)).toBe(cli)
+  expect(selectPlan(integration(), {}, cli)).toBeUndefined()
 })

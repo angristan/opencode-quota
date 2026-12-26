@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 import { Schema } from "effect"
-import { readPlan } from "./plan"
+import { selectPlan } from "./plan"
 import { readCodex } from "./codex"
 import { cached, collect } from "./quota"
 
@@ -14,10 +14,7 @@ const Row = Schema.Struct({
 export default Plugin.define({
   id: "local-quota",
   async setup(ctx) {
-    const connectionID = ctx.options?.codexConnection
-    const plan = typeof connectionID === "string" && connectionID
-      ? () => readPlan(ctx.integration, connectionID)
-      : ctx.options?.codex === true ? readCodex : undefined
+    const plan = selectPlan(ctx.integration, ctx.options, readCodex)
     const read = cached(() => collect(async id => {
       const connection = await ctx.integration.connection.active(id)
       if (!connection || connection.type !== "credential") return

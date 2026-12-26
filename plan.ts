@@ -23,6 +23,14 @@ function windowInfo(window?: UsageWindow | null) {
   }
 }
 
+export function selectPlan(integration: Plugin.Context["integration"], options: Record<string, unknown> = {},
+  cli: () => Promise<Row[]>) {
+  if (!Object.hasOwn(options, "codexConnection")) return options.codex === true ? cli : undefined
+  const id = options.codexConnection
+  if (typeof id !== "string" || !id.trim()) return async () => [{ label: "ChatGPT", status: "Invalid connection" }]
+  return () => readPlan(integration, id)
+}
+
 // Use only the selected OpenCode connection, independently of the active inference login.
 // OpenCode owns OAuth renewal. Neither tokens nor raw responses leave this module.
 export async function readPlan(
