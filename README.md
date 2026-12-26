@@ -1,9 +1,8 @@
 # Subscription quota for OpenCode
 
 **Quota left** appears at the bottom of the web and desktop sidebar. Expand it to
-see the time until each reset and the percentage remaining. When a session has
-quota data, the pill above the composer shows the lowest remaining percentage
-for that provider. Select it to see all budgets.
+see the time until each reset and the percentage remaining. Collapse it to
+show only the lowest remaining percentage and its provider.
 
 ## Local setup
 

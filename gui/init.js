@@ -41,10 +41,10 @@ function quotaRow(row) {
   ])
 }
 
-function lowest(rows, prefix) {
+function lowest(rows) {
   let best = null
   for (const row of rows) {
-    if (row.status || (prefix && !row.label.startsWith(prefix))) continue
+    if (row.status) continue
     if (!best || row.remaining < best.remaining) best = row
   }
   return best
@@ -52,7 +52,6 @@ function lowest(rows, prefix) {
 
 module.exports = plugin.defineWindow(ctx => {
   const server = ctx.GetService("Server")
-  const sessions = ctx.GetService("Sessions")
   const changed = ctx.CreateSignal()
   let current = null
   let expanded = true
@@ -75,7 +74,7 @@ module.exports = plugin.defineWindow(ctx => {
   }
 
   function stateFor(key) {
-    // Sidebar routes use the internal server key. The RPC and session APIs use "local".
+    // Sidebar routes use the internal server key. The RPC API uses "local".
     if (key === "sidecar") key = "local"
     if (!current || current.server !== key) {
       current = { server: key, rows: [], pending: false }
@@ -91,24 +90,21 @@ module.exports = plugin.defineWindow(ctx => {
     }
   }, 60000)
 
-  function panel(state, collapsible) {
-    const open = !collapsible || expanded
+  function panel(state) {
     const best = lowest(state.rows)
     const toggle = () => { expanded = !expanded; changed.Fire() }
     const header = [ui.text("Quota left", { size: 12, weight: "medium", color: "text-strong", grow: 1 })]
-    if (!open && best) header.push(ui.text(best.label + " " + percent(best.remaining), muted))
-    if (collapsible) header.push(ui.icon(open ? "chevron-down" : "chevron-right", { size: 13, color: "icon-weak" }))
-    const title = collapsible
-      ? ui.row({ ...button, key: "toggle", grow: 1, minW: 0, gap: 5,
-          label: open ? "Collapse quotas" : "Expand quotas", onPress: toggle }, header)
-      : ui.row({ grow: 1, px: 6 }, header)
+    if (!expanded && best) header.push(ui.text(best.label + " " + percent(best.remaining), muted))
+    header.push(ui.icon(expanded ? "chevron-down" : "chevron-right", { size: 13, color: "icon-weak" }))
+    const title = ui.row({ ...button, key: "toggle", grow: 1, minW: 0, gap: 5,
+      label: expanded ? "Collapse quotas" : "Expand quotas", onPress: toggle }, header)
     const reload = () => { refresh(state, true); changed.Fire() }
     const controls = [title, ui.row({ ...button, key: "refresh", onPress: reload,
       label: "Refresh quotas", help: "Refresh quotas" }, [
       ui.icon("refresh", { size: 14, color: state.pending ? "text-interactive" : "icon-weak" }),
     ])]
     const children = [ui.row({ w: "full", align: "center" }, controls)]
-    if (open) {
+    if (expanded) {
       const body = state.rows.map(quotaRow)
       if (!body.length) body.push(ui.text(state.pending ? "Checking quotas…" : "Quota unavailable", muted))
       children.push(ui.col({ w: "full", gap: 9, px: 6, pb: 6 }, body))
@@ -118,23 +114,6 @@ module.exports = plugin.defineWindow(ctx => {
 
   ctx.AddSlot({
     id: "quotas", at: "sidebar.footer",
-    render(_, props) { return panel(stateFor(props.server), true) },
-  })
-
-  ctx.AddComposerPill({
-    id: "quota",
-    show(props) {
-      const session = sessions.Get(props.sessionId)
-      if (!session) return null
-      const prefix = { openai: "ChatGPT", "google-ai-plan": "Gemini", mistral: "Mistral" }[session.providerId]
-      if (!prefix) return null
-      const best = lowest(stateFor(session.serverId).rows, prefix)
-      if (!best) return null
-      return { label: best.label + " · " + percent(best.remaining) + " left", title: "Subscription quotas" }
-    },
-    renderMenu(_, props) {
-      const session = sessions.Get(props.sessionId)
-      return session ? panel(stateFor(session.serverId), false) : null
-    },
+    render(_, props) { return panel(stateFor(props.server)) },
   })
 })

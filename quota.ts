@@ -59,7 +59,7 @@ export async function collect(credential: Credential, codex?: () => Promise<Row[
   return groups.flat()
 }
 
-// Share a single request among the sidebar, composer, and any windows on this location.
+// Share a single request across windows at this location.
 export function cached(load: () => Promise<Row[]>, now = Date.now) {
   type Snapshot = { checked: number; rows: Row[] }
   let pending: Promise<Snapshot> | undefined
