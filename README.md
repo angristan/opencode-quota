@@ -5,15 +5,15 @@ It shows the lowest remaining percentage for the current conversation’s provid
 Expand it to see all allowances and reset times, with that provider first.
 Outside a conversation, the summary shows the lowest percentage across providers.
 
-The colored ring before the context counter in the chat header shows the
+The ring before the context counter in the chat header shows the
 current provider’s quota even with both sidebars closed. Compact headers show
 just the ring. Hover for the allowance and reset time, or click to open
 **Quota**. You can also choose **+ → Quota** or use **Open quota details**
 in the expanded left sidebar. Refreshing any view updates them all.
 
-The comparison shows the lowest available percentage for each provider.
-Allowances differ in size and reset schedule, so equal percentages can buy
-different amounts of work. Hover over a reset time to see the time zone.
+The Quota panel lists allowances by provider. It opens the current provider’s
+lowest remaining allowance by default. Click any row for its exact reset time,
+budget and history, or click it again to collapse it. Hover for the time zone.
 
 - **Budget** divides the remaining percentage points by the time until reset.
   It switches to an hourly rate during the last day and disappears in the last hour.
