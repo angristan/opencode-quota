@@ -20,6 +20,7 @@ function press(node, label: string) {
 async function windowFixture(plan?: object[], checked = Date.now(), extra?: object[]) {
   const ui = {
     text: (text, props) => ({ text, ...props }),
+    metric: props => ({ kind: "metric", ...props }),
     icon: (icon, props) => ({ icon, ...props }),
     progressBar: props => props,
     chart: props => props,
@@ -234,7 +235,10 @@ test("the header indicator follows the routed provider and opens the quota panel
   route("openai")
   expect(badge({ active: false })).toBeNull()
   expect(badge({ sessionId: "other" })).toBeNull()
-  expect(badge().children[1].text).toBe("77%")
+  expect(badge().children[1]).toMatchObject({
+    kind: "metric", text: "77%", value: 77, animate: true,
+    size: 13, weight: 440, lineHeight: 20, tracking: -0.04, tabular: true, color: "text-faint",
+  })
   expect(badge().label).toBe("ChatGPT weekly · 77% left")
   expect(badge().help).toContain("monthDayTimeZone:")
   expect(badge().children[0]).toMatchObject({ icon: "quota-gauge", size: 16, color: "icon-base" })
@@ -243,10 +247,10 @@ test("the header indicator follows the routed provider and opens the quota panel
   expect(opened).toEqual(["details"])
   route("mistral")
   expect(badge().children[1].text).toBe("0%")
-  expect(badge().children[1].color).toBe("text-muted")
+  expect(badge().children[1].color).toBe("text-faint")
   expect(badge().children[0].icon).toBe("quota-gauge")
   route("google-ai-plan")
-  expect(badge().children[1].text).toBe("<1%")
+  expect(badge().children[1]).toMatchObject({ text: "<1%", value: 0.3 })
   route("other")
   expect(badge()).toBeNull()
   expect(calls).toHaveLength(1)
@@ -317,9 +321,9 @@ test("header indicator clears old readings while switching servers", async () =>
   route("google-ai-plan")
   expect(badge().label).toContain("Gemini")
   route("openai", undefined, "local")
-  expect(badge().children[1].text).toBe("…")
+  expect(badge().children[1]).toMatchObject({ text: "…", animate: false })
   await finish()
-  expect(badge().children[1].text).toBe("—")
+  expect(badge().children[1]).toMatchObject({ text: "—", animate: false })
   expect(badge().help).toContain("Codex login required")
   expect(calls.at(-1)[3]).toBe("local")
 })

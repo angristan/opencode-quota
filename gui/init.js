@@ -305,9 +305,11 @@ module.exports = plugin.defineWindow(ctx => {
         onPress: () => layout.OpenPanel("details", { sessionId: session.id }),
       }, [
         ui.icon("quota-gauge", { size: 16, color: best ? "icon-base" : "icon-weak" }),
-        props.compact ? null : ui.text(text, {
+        // Match Context's rolling digits. The host lifts text-faint to muted in light mode.
+        props.compact ? null : ui.metric({
+          key: "quota-" + (best?.label || name), text, value: best?.remaining ?? 0, animate: !!best,
           size: 13, weight: 440, lineHeight: 20, tracking: -0.04, tabular: true,
-          color: "text-muted",
+          color: "text-faint",
         }),
       ])
     },
