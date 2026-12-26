@@ -1,0 +1,7 @@
+id = "local-quota"
+name = "Subscription quota"
+version = "0.1.0"
+contract = "1.22"
+description = "Remaining allowances and reset times for ChatGPT, Gemini and Mistral."
+entry = "init.js"
+capabilities = ["server-rpc"]

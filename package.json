@@ -1,0 +1,8 @@
+{
+  "name": "local-quota",
+  "private": true,
+  "exports": {
+    "./server": "./index.ts",
+    "./gui-experimental": "./gui/plugin.toml"
+  }
+}
