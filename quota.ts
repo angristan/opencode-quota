@@ -92,12 +92,14 @@ export function createSummary(ctx: Pick<Plugin.Context, "integration" | "options
       return null
     }
   }
-  let cache: { scope: string; read: ReturnType<typeof cached> } | undefined
-  return async (refresh: boolean) => {
-    // A login change must also invalidate any cached or in-flight summary.
+  const current = async () => {
     const [google, mistral] = await Promise.all([active("google-ai-plan"), active("mistral")])
     const scope = JSON.stringify({ google: google && google.id, mistral: mistral && mistral.id })
-    if (cache?.scope === scope) return cache.read(refresh)
+    return { google, mistral, scope }
+  }
+  let cache: { scope: string; read: ReturnType<typeof cached> } | undefined
+  const reader = ({ google, mistral, scope }: Awaited<ReturnType<typeof current>>) => {
+    if (cache?.scope === scope) return cache.read
 
     const connections = { "google-ai-plan": google, mistral }
     const credential: Credential = async id => {
@@ -120,6 +122,19 @@ export function createSummary(ctx: Pick<Plugin.Context, "integration" | "options
         return withHistory(ctx.storage, ids[row.label.split(" ")[0]], row, checked)
       })))
     cache = { scope, read }
-    return read(refresh)
+    return read
+  }
+
+  return async (refresh: boolean) => {
+    let selected = await current()
+    // A switch during a slow provider call can outlive the old cache. Reuse
+    // the new account's result if available, and fail closed on repeated switches.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const snapshot = await reader(selected)(attempt === 0 && refresh)
+      const latest = await current()
+      if (latest.scope === selected.scope) return snapshot
+      selected = latest
+    }
+    throw new Error("Quota connections changed during refresh")
   }
 }

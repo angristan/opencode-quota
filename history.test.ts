@@ -96,3 +96,37 @@ test("summary scopes cached and stored samples to the actual connection and budg
   const cli = createSummary({ ...ctx, options: { codex: true } }, plan, request, () => time)
   expect((await cli(false)).rows[0].history).toBeUndefined()
 })
+
+test("an outstanding request returns the new account's cached result after a switch", async () => {
+  let account = "a"
+  const ctx = {
+    storage: memory(), options: {},
+    integration: { connection: {
+      active: async (id: string) => id === "mistral" ? { type: "credential", id: account } : undefined,
+      resolve: async ({ id }) => ({ type: "key", key: id }),
+    } },
+  } as unknown as Parameters<typeof createSummary>[0]
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const requests = []
+  const request = (async (_, init) => {
+    const old = new Headers(init.headers).get("authorization") === "Bearer a"
+    requests.push(old ? "a" : "b")
+    if (old) {
+      started.resolve()
+      await release.promise
+    }
+    return Response.json({ api_budget: {
+      usage_percentage: old ? 90 : 20, reset_at: new Date(budget.reset).toISOString(),
+    } })
+  }) as typeof fetch
+  const read = createSummary(ctx, undefined, request, () => minute)
+  const pending = read(true)
+  await started.promise
+  account = "b"
+  const latest = await read(false)
+  release.resolve()
+  expect(await pending).toBe(latest)
+  expect(latest.rows.at(-1)?.history).toEqual([{ checked: minute, remaining: 80 }])
+  expect(requests).toEqual(["a", "b"])
+})
