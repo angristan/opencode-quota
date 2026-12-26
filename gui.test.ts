@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm"
 
 const source = await Bun.file(import.meta.dir + "/gui/init.js").text()
 
-async function windowFixture() {
+async function windowFixture(serverId = "mini") {
   const ui = {
     text: (text, props) => ({ text, ...props }),
     icon: (icon, props) => ({ icon, ...props }),
@@ -27,7 +27,7 @@ async function windowFixture() {
   })
   module.exports({
     GetService: name => name === "Sessions"
-      ? { Get: id => ({ serverId: "mini", providerId: id }) }
+      ? { Get: id => ({ serverId, providerId: id }) }
       : { RpcAsync: async (id, method, input, options) => {
         calls.push([id, method, input.refresh, options.server])
         return { ok: true, json: { output: { rows } } }
@@ -63,4 +63,13 @@ test("clear previous percentages immediately on a server change", async () => {
   expect(JSON.stringify(render("second"))).not.toContain("Gemini")
   await finish()
   expect(calls.at(-1)).toEqual(["local-quota", "summary", false, "second"])
+})
+
+test("sidebar sidecar and composer local share one result", async () => {
+  const { render, pill, finish, calls } = await windowFixture("local")
+  render("sidecar")
+  await finish()
+  expect(pill.show({ sessionId: "mistral" }).label).toContain("Mistral")
+  expect(JSON.stringify(render("sidecar"))).toContain("Gemini")
+  expect(calls.map(c => c[3])).toEqual(["mini", "local"])
 })

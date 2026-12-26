@@ -75,6 +75,8 @@ module.exports = plugin.defineWindow(ctx => {
   }
 
   function stateFor(key) {
+    // Sidebar routes use the internal server key. The RPC and session APIs use "local".
+    if (key === "sidecar") key = "local"
     if (!current || current.server !== key) {
       current = { server: key, rows: [], pending: false }
       refresh(current, false)
