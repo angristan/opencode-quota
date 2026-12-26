@@ -1,8 +1,10 @@
 # Subscription quota for OpenCode
 
 In Web and Desktop, the gauge before the context counter shows the lowest
-remaining percentage for the current conversation’s provider. Compact headers
-show just the gauge. Hover for the allowance and reset time, or click to open
+remaining percentage for the current conversation’s provider. The needle in
+the header and Quota tab points left at 0%, up at 50% and right at 100%.
+It disappears when there’s no reading. Compact headers show just the gauge.
+Hover for the allowance and reset time, or click to open
 **Quota** in the right sidebar. You can also choose **+ → Quota** there.
 Refreshing the panel updates the header too.
 

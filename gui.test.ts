@@ -22,6 +22,7 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
     text: (text, props) => ({ text, ...props }),
     metric: props => ({ kind: "metric", ...props }),
     icon: (icon, props) => ({ icon, ...props }),
+    canvas: props => ({ kind: "canvas", ...props }),
     chart: props => props,
     box: (props, children) => ({ ...props, children }),
     row: (props, children) => ({ ...props, children }),
@@ -80,6 +81,7 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
   session = null
   return { calls, tick, opened, finish: () => pending,
     badge,
+    tab: (sessionId = "chat") => panel.label({}, { sessionId }),
     details: (sessionId = "chat", width = 440) => panel.render({}, { sessionId, width }),
     fail: () => { offline = true },
     route: (providerId: string, usageProviderId?: string, serverId = "mini") => {
@@ -181,18 +183,41 @@ test("the header indicator follows the routed provider and opens the quota panel
   })
   expect(badge().label).toBe("ChatGPT weekly · 77% left")
   expect(badge().help).toContain("monthDayTimeZone:")
-  expect(badge().children[0]).toMatchObject({ icon: "quota-gauge", size: 16, color: "icon-base" })
+  expect(badge().children[0]).toMatchObject({ kind: "canvas", w: 16, h: 16 })
+  expect(badge().children[0].shapes[1].to[0]).toBeCloseTo(11.62)
   expect(badge().cursor).toBeUndefined()
   badge().onPress()
   expect(opened).toEqual(["details"])
   route("mistral")
   expect(badge().children[1].text).toBe("0%")
   expect(badge().children[1].color).toBe("text-faint")
-  expect(badge().children[0].icon).toBe("quota-gauge")
+  expect(badge().children[0].shapes[1].to[0]).toBeLessThan(8)
   route("google-ai-plan")
   expect(badge().children[1]).toMatchObject({ text: "<1%", value: 0.3 })
   route("other")
   expect(badge()).toBeNull()
+  expect(calls).toHaveLength(1)
+})
+
+test("the header and tab needles track remaining quota from left through noon to right", async () => {
+  const { route, badge, tab, calls } = await windowFixture([
+    { label: "ChatGPT weekly", remaining: 50 },
+  ], Date.now(), [
+    { label: "Gemini Ultra", remaining: 100 },
+    { label: "Mistral Vibe", remaining: 0 },
+  ])
+  for (const [provider, x, y] of [["mistral", 4.536, 11.5], ["openai", 8, 5.5], ["google-ai-plan", 11.464, 11.5]] as const) {
+    route(provider)
+    const dial = badge().children[0]
+    expect(dial.shapes[0]).toMatchObject({ kind: "arc", stroke: "icon-base", strokeWidth: 1.5 })
+    const needle = dial.shapes[1]
+    expect(needle).toMatchObject({ kind: "line", from: [8, 9.5], width: 1.5, color: "icon-base" })
+    expect(needle.to[0]).toBeCloseTo(x)
+    expect(needle.to[1]).toBeCloseTo(y)
+    expect(tab().children[0]).toEqual(dial)
+    expect(badge({ compact: true }).children[0]).toEqual(dial)
+  }
+  expect(tab("previous").children[0].shapes).toHaveLength(1)
   expect(calls).toHaveLength(1)
 })
 
@@ -201,7 +226,7 @@ test("compact headers keep the clickable quota gauge and accessible percentage",
   route("mistral")
   const compact = badge({ compact: true })
   expect(compact.children.filter(Boolean)).toHaveLength(1)
-  expect(compact.children[0].icon).toBe("quota-gauge")
+  expect(compact.children[0].kind).toBe("canvas")
   expect(compact.cursor).toBeUndefined()
   expect(compact.label).toBe("Mistral Vibe · 0% left")
   expect(compact.help).toContain("monthDayTimeZone:")
@@ -260,8 +285,10 @@ test("header indicator clears old readings while switching servers", async () =>
   expect(badge().label).toContain("Gemini")
   route("openai", undefined, "local")
   expect(badge().children[1]).toMatchObject({ text: "…", animate: false })
+  expect(badge().children[0].shapes).toHaveLength(1)
   await finish()
   expect(badge().children[1]).toMatchObject({ text: "—", animate: false })
+  expect(badge().children[0].shapes).toMatchObject([{ kind: "arc", stroke: "icon-weak" }])
   expect(badge().help).toContain("Codex login required")
   expect(calls.at(-1)[3]).toBe("local")
 })

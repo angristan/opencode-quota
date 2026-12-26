@@ -14,6 +14,25 @@ function percent(n) {
   return Math.floor(n) + "%"
 }
 
+function gauge(remaining) {
+  const center = [8, 9.5]
+  const color = remaining == null ? "icon-weak" : "icon-base"
+  // Sweep 240° clockwise from lower left through noon to lower right.
+  const start = 5 * Math.PI / 6
+  const sweep = 4 * Math.PI / 3
+  const shapes = [
+    { kind: "arc", center, radius: 6.5, startAngle: start, endAngle: start + sweep,
+      stroke: color, strokeWidth: 1.5, cap: "round" },
+  ]
+  if (remaining != null) {
+    const angle = start + sweep * remaining / 100
+    const tip = [center[0] + 4 * Math.cos(angle), center[1] + 4 * Math.sin(angle)]
+    shapes.push({ kind: "line", from: center, to: tip, width: 1.5, color, cap: "round" })
+    shapes.push({ kind: "circle", center, radius: 1.25, fill: color })
+  }
+  return ui.canvas({ w: 16, h: 16, shrink: false, viewBox: [16, 16], shapes })
+}
+
 function resetTime(reset) {
   if (!reset) return ""
   const mins = Math.ceil((reset - Date.now()) / 60000)
@@ -245,7 +264,7 @@ module.exports = plugin.defineWindow(ctx => {
       return ui.row({ ...button, h: 28, radius: 6, gap: 8, label, help: label + reset + " · Open quota details",
         onPress: () => layout.OpenPanel("details", { sessionId: session.id }),
       }, [
-        ui.icon("quota-gauge", { size: 16, color: best ? "icon-base" : "icon-weak" }),
+        gauge(best?.remaining),
         // Match Context's rolling digits. The host lifts text-faint to muted in light mode.
         props.compact ? null : ui.metric({
           key: "quota-" + (best?.label || name), text, value: best?.remaining ?? 0, animate: !!best,
@@ -260,6 +279,17 @@ module.exports = plugin.defineWindow(ctx => {
     id: "details", title: "Quota", icon: "quota-gauge", pane: "side",
     description: "Subscription allowances and reset times",
     mobile: { title: "Quota", kind: "menu", order: 65, icon: "quota-gauge" },
+    label(_, props) {
+      const session = sessions.Routed()
+      const name = providerName(session)
+      const best = name && session.id === props.sessionId
+        ? lowest(stateFor(session.serverId).rows.filter(row => row.label.startsWith(name)))
+        : null
+      return ui.row({ shrink: true, minW: 0, gap: 8, align: "center" }, [
+        gauge(best?.remaining),
+        ui.text("Quota", { ...line, color: "text-muted", truncate: true, shrink: true, minW: 0 }),
+      ])
+    },
     render(_, props) {
       const session = sessions.Routed()
       if (!session || session.id !== props.sessionId) return null
