@@ -248,15 +248,16 @@ function curve(row, plot, panel, zoom) {
     kind: "line", from: [cx, 7], to: [cx, height - 7], color: "icon-weak", width: 1,
   })
   if (!gap) shapes.push({ kind: "circle", center: [cx, y(point.remaining)], radius: 3, fill: "icon-base" })
-  const help = "Remaining quota: " + percent(first.remaining) + " to " + percent(last.remaining) +
-    (guide ? ". Dashed: even use from " + (length ? "window start" : "the first check") + " until reset." : "") +
+  const help = "Actual remaining: " + percent(first.remaining) + " to " + percent(last.remaining) +
+    (guide ? ". Dashed: target remaining if you spread usage evenly from " + (length ? "window start" : "the first check") + " until reset." : "") +
     (runs.length > 1 ? " Breaks mark gaps over 90 minutes." : "")
   const date = t => dates.Date(t, span >= day ? "monthDay" : "time")
   const value = n => gap ? "—" : points(n) + "%"
-  const stacked = width < 220
+  // Reserve room for both percentages and the wider “Full window” button.
+  const stacked = width < (zoom ? 400 : 320)
   const legendRow = (stacked ? ui.col : ui.row)({ gap: stacked ? 3 : 14, minW: 0, help }, [
-    legend("Left", value(point.remaining), false),
-    guide ? legend("Even pace", value(ideal(point.checked)), true) : null,
+    legend("Actual remaining", value(point.remaining), false),
+    guide ? legend("Target remaining", value(ideal(point.checked)), true) : null,
   ])
   return ui.col({ w: "full", gap: 5 }, [
     ui.row({ w: "full", align: "center", justify: "between", gap: 4 }, [
