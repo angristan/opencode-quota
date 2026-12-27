@@ -152,9 +152,54 @@ function series(samples) {
   return { first, last, span: last.checked - first.checked, low, high, runs: runs.slice(start), count: samples.length - skipped }
 }
 
-function curve(row, plot, panel) {
+// Keep labels on whole percentages and give small changes at least five
+// points of vertical space. Wider ranges use at most five equal intervals.
+function scale(low, high) {
+  const step = [1, 2, 5, 10, 20].find(n => Math.ceil(high / n) - Math.floor(low / n) <= 5)
+  let bottom = Math.floor(low / step) * step
+  let top = Math.ceil(high / step) * step
+  if (top - bottom < 5) {
+    bottom = Math.min(95, Math.max(0, Math.floor((high + low - 5) / 2)))
+    top = bottom + 5
+  }
+  const ticks = []
+  for (let n = top; n >= bottom; n -= step) ticks.push(n)
+  return ticks
+}
+
+function legend(label, value, dashed) {
+  return ui.row({ align: "center", gap: 4 }, [
+    ui.canvas({ w: 14, h: 6, shapes: [{
+      kind: "line", from: [0, 3], to: [14, 3], width: dashed ? 1.3 : 2,
+      color: dashed ? "icon-weak" : "icon-base", dash: dashed ? [5, 3] : undefined,
+    }] }),
+    ui.text(label, micro),
+    ui.text(value, { ...micro, color: "text-chrome", tabular: true }),
+  ])
+}
+
+// Search only visible readings. Leave gaps empty except within a few
+// pixels of a real check, so even an isolated dot can be inspected.
+function nearest(samples, count, time, radius) {
+  const first = samples.length - count
+  let a = first, b = samples.length - 1
+  while (a < b) {
+    const mid = Math.floor((a + b) / 2)
+    if (samples[mid].checked < time) a = mid + 1
+    else b = mid
+  }
+  const after = samples[a]
+  if (a === first || time >= after.checked) return after
+  const before = samples[a - 1]
+  const gap = after.checked - before.checked
+  const point = time - before.checked < after.checked - time ? before : after
+  if (gap > maxGap && Math.abs(time - point.checked) > Math.min(radius, gap / 4)) return null
+  return point
+}
+
+function curve(row, plot, panel, zoom) {
   const { first, last, span, runs } = plot
-  const { width, dates } = panel
+  const { width, dates, state, changed } = panel
   const length = windowLength(row.label)
   // Without a known window length, spend the first observed balance evenly.
   const baseline = row.history[0]
@@ -164,34 +209,74 @@ function curve(row, plot, panel) {
   const guide = row.reset > last.checked && start <= first.checked && balance > 0
   const high = guide ? Math.max(plot.high, ideal(first.checked)) : plot.high
   const low = guide ? Math.min(plot.low, ideal(last.checked)) : plot.low
-  const height = 58
-  const x = t => 3 + (width - 6) * (t - first.checked) / span
-  const y = n => 4 + (height - 8) * (high - n) / Math.max(2, high - low)
-  const shapes = []
+  const ticks = scale(low, high)
+  const top = ticks[0], bottom = ticks[ticks.length - 1]
+  const height = 114, chartWidth = width - 40
+  const x = t => 3 + (chartWidth - 6) * (t - first.checked) / span
+  const y = n => 7 + (height - 14) * (top - n) / (top - bottom)
+  const shapes = ticks.map(n => ({
+    kind: "line", from: [0, y(n)], to: [chartWidth, y(n)], color: "border-weak", width: 1,
+  }))
   if (guide) shapes.push({
-    kind: "line", from: [3, y(ideal(first.checked))], to: [width - 3, y(ideal(last.checked))],
-    color: "icon-weak", width: 1, dash: [4, 4],
+    kind: "line", from: [3, y(ideal(first.checked))], to: [chartWidth - 3, y(ideal(last.checked))],
+    color: "icon-weak", width: 1.3, dash: [5, 3],
   })
   for (const run of runs) {
     const points = run.map(sample => [x(sample.checked), y(sample.remaining)])
-    if (points.length > 1) shapes.push({ kind: "polyline", points, width: 1.6, color: "icon-base", cap: "round" })
-    else if (run[0] !== last) shapes.push({ kind: "circle", center: points[0], radius: 1.5, fill: "icon-base" })
+    if (points.length > 1) shapes.push({ kind: "polyline", points, width: 2, color: "icon-base", cap: "round", join: "round" })
+    else shapes.push({ kind: "circle", center: points[0], radius: 1.5, fill: "icon-base" })
   }
-  shapes.push({ kind: "circle", center: [width - 3, y(last.remaining)], radius: 2.5, fill: "icon-base" })
+
+  // Resolve the pointer against the latest samples after a refresh.
+  const history = state.history
+  function reading(nx) {
+    if (nx == null) return
+    const msPerPixel = span / (chartWidth - 6)
+    const time = first.checked + (nx * chartWidth - 3) * msPerPixel
+    return nearest(row.history, plot.count, time, 4 * msPerPixel)
+  }
+  function inspect({ nx, inside }) {
+    const previous = reading(history.nx)
+    history.nx = inside === false || !Number.isFinite(nx) ? undefined : nx
+    if (previous !== reading(history.nx)) changed.Fire()
+  }
+  const selected = reading(history.nx)
+  const gap = selected === null
+  const point = selected || last
+  const cx = x(point.checked)
+  if (selected) shapes.push({
+    kind: "line", from: [cx, 7], to: [cx, height - 7], color: "icon-weak", width: 1,
+  })
+  if (!gap) shapes.push({ kind: "circle", center: [cx, y(point.remaining)], radius: 3, fill: "icon-base" })
   const help = "Remaining quota: " + percent(first.remaining) + " to " + percent(last.remaining) +
     (guide ? ". Dashed: even use from " + (length ? "window start" : "the first check") + " until reset." : "") +
     (runs.length > 1 ? " Breaks mark gaps over 90 minutes." : "")
   const date = t => dates.Date(t, span >= day ? "monthDay" : "time")
-  return ui.col({ w: "full", gap: 4 }, [
-    ui.canvas({ key: "history", role: "img", label: help, help, w: "full", h: height, viewBox: [width, height], shapes }),
+  const value = n => gap ? "—" : points(n) + "%"
+  const stacked = width < 220
+  const legendRow = (stacked ? ui.col : ui.row)({ gap: stacked ? 3 : 14, minW: 0, help }, [
+    legend("Left", value(point.remaining), false),
+    guide ? legend("Even pace", value(ideal(point.checked)), true) : null,
+  ])
+  return ui.col({ w: "full", gap: 5 }, [
     ui.row({ w: "full", align: "center", justify: "between", gap: 4 }, [
+      legendRow, width >= 300 ? zoom : null,
+    ]),
+    ui.row({ w: "full", gap: 6 }, [
+      ui.col({ key: "quota-axis", w: 34, h: height, align: "end", justify: "between", shrink: false },
+        ticks.map(n => ui.text(n + "%", { ...micro, tabular: true, noWrap: true }))),
+      ui.canvas({
+        key: "history", role: "img", label: help, grow: 1, minW: 0, h: height, viewBox: [chartWidth, height], shapes,
+        onPointerMove: inspect, onHover: event => { if (!event.entered) inspect(event) },
+      }),
+    ]),
+    selected || gap ? ui.row({ w: "full", justify: "center" }, [
+      ui.text(gap ? "No reading" : dates.Date(selected.checked, "monthDayTime"), { ...micro, tabular: true, color: "text-chrome" }),
+    ]) : ui.row({ w: "full", pl: width >= 190 ? 40 : 0, align: "center", justify: "between", gap: 4 }, [
       ui.text(date(first.checked), micro),
-      guide && width >= 205 ? ui.row({ gap: 4, align: "center", help }, [
-        ui.canvas({ w: 16, h: 6, shapes: [{ kind: "line", from: [0, 3], to: [16, 3], color: "icon-weak", width: 1, dash: [4, 3] }] }),
-        ui.text("Even pace", micro),
-      ]) : null,
       ui.text(date(last.checked), micro),
     ]),
+    width < 300 ? zoom : null,
   ])
 }
 
@@ -224,16 +309,18 @@ function history(row, panel) {
   const partial = plot && plot.first !== samples[0]
   const summary = changeSummary(row, dates, samples[0], end, samples.length, partial ? "Since first check" : null)
   if (!plot) return summary
+  const zoom = canZoom ? ui.row({
+    ...button, label: showRecent ? "Show full window" : "Show last 24 hours",
+    onPress: () => {
+      state.history.nx = undefined
+      state.recent = showRecent ? null : row.label
+      changed.Fire()
+    },
+  }, [ui.text(showRecent ? "Full window" : "View 24h", muted)]) : null
   return ui.col({ w: "full", gap: 6 }, [
     showRecent ? null : summary,
     partial ? changeSummary(row, dates, plot.first, end, plot.count) : null,
-    canZoom ? ui.row({ w: "full", align: "center" }, [
-      ui.text("Remaining quota", { ...muted, grow: 1, shrink: true, minW: 0, wrap: true }),
-      ui.row({ ...button, label: showRecent ? "Show full window" : "Show last 24 hours",
-        onPress: () => { state.recent = showRecent ? null : row.label; changed.Fire() },
-      }, [ui.text(showRecent ? "Full window" : "View 24h", muted)]),
-    ]) : null,
-    curve(row, plot, panel),
+    curve(row, plot, panel, zoom),
   ])
 }
 

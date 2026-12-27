@@ -326,7 +326,7 @@ test("the header, chart and Quota tab use the neutral theme", async () => {
   const views = JSON.stringify([badge(), details()])
   expect(views).not.toContain('"cursor":')
   expect(views).not.toMatch(/status-danger|status-warning|accent|text-interactive|window-analytics/)
-  expect(nodes(details()).find(item => item.key === "history").shapes[1].color).toBe("icon-base")
+  expect(nodes(details()).find(item => item.key === "history").shapes.find(s => s.kind === "polyline").color).toBe("icon-base")
   const icon = await Bun.file(import.meta.dir + "/gui/icons/quota-slashes.svg").text()
   expect(icon).toContain('stroke="currentColor"')
 })
@@ -491,10 +491,87 @@ test("the meter compares remaining quota to time left and history uses elapsed t
   expect(meter.shapes.at(-1).points[1][0]).toBeCloseTo(meter.viewBox[0] / 2)
   const chart = nodes(panel).find(item => item.key === "history")
   expect(texts(panel).filter(text => text.startsWith("time:"))).toEqual([`time:${checked - 2 * hour}`, `time:${checked}`])
-  const [a, b, , c] = chart.shapes[1].points
+  const [a, b, , c] = chart.shapes.find(s => s.kind === "polyline").points
   expect((b[0] - a[0]) / (c[0] - a[0])).toBeCloseTo(0.25)
   expect(a[1]).toBeLessThan(c[1])
   expect(texts(panel)).toContain("30 pts used")
+})
+
+test("history labels both lines, aligns the scale and snaps to actual samples", async () => {
+  const checked = Date.now()
+  const day = 86400000
+  const history = [[126, 94], [111, 93], [80, 92], [35, 91], [0, 91]]
+    .map(([minutes, remaining]) => ({ checked: checked - minutes * 60000, remaining }))
+  const { route, details, reads, calls } = await windowFixture([{
+    label: "ChatGPT weekly", remaining: 91, reset: checked + 0.932 * 7 * day, history,
+  }], checked)
+  route("openai")
+  press(details(), "Show usage history")
+  for (const width of [224, 550]) {
+    const view = () => details("chat", width)
+    const chart = () => nodes(view()).find(node => node.key === "history")
+    const axis = nodes(view()).find(n => n.key === "quota-axis")
+    const grid = chart().shapes.filter(s => s.color === "border-weak")
+    expect(texts(axis)).toEqual(["95%", "94%", "93%", "92%", "91%", "90%"])
+    expect(grid.length).toBe(texts(axis).length)
+    const line = chart().shapes.find(s => s.kind === "polyline")
+    expect(line.points[0][1]).toBeCloseTo(grid[1].from[1])
+    expect(line.points.at(-1)[1]).toBeCloseTo(grid[4].from[1])
+    expect(texts(view()).join(" ")).toContain("Left 91% Even pace 93.2%")
+    chart().onPointerMove({ nx: 0.34 })
+    expect(texts(view()).join(" ")).toContain("Left 92% Even pace 94%")
+    expect(texts(view())).toContain(`monthDayTime:${history[2].checked}`)
+    expect(chart().shapes.at(-1).center).toEqual(line.points[2])
+    chart().onPointerMove({ nx: 1 })
+    expect(texts(view())).toContain(`monthDayTime:${checked}`)
+    chart().onHover({ entered: false })
+    expect(texts(view())).toContain(`time:${checked}`)
+    expect(texts(view()).join(" ")).toContain("Left 91% Even pace 93.2%")
+  }
+  expect(reads).toEqual([])
+  expect(calls).toHaveLength(1)
+})
+
+test("history axes stay within zero and 100 even for small changes and missing reset times", async () => {
+  for (const [high, low, top, bottom] of [[100, 99.8, 100, 95], [0.8, 0, 5, 0], [100, 0, 100, 0]]) {
+    const checked = Date.now()
+    const history = [3, 2, 1, 0].map(i => ({ checked: checked - i * 900000, remaining: i ? high : low }))
+    const { route, details } = await windowFixture([{ label: "ChatGPT weekly", remaining: low, history }], checked)
+    route("openai")
+    press(details(), "Show usage history")
+    const panel = details()
+    const labels = texts(nodes(panel).find(n => n.key === "quota-axis"))
+    expect(labels[0]).toBe(top + "%")
+    expect(labels.at(-1)).toBe(bottom + "%")
+    expect(texts(panel)).not.toContain("Even pace")
+    expect(nodes(panel).find(n => n.key === "history").shapes.some(s => s.dash)).toBe(false)
+  }
+})
+
+test("isolated readings can be inspected and the pointer follows refreshed data", async () => {
+  const checked = Date.now()
+  const hour = 3600000
+  const point = hours => ({ checked: checked - hours * hour, remaining: 60 + hours })
+  const history = [10, 9, 8, 7, 5, 3, 2, 1, 0].map(point)
+  const row = { label: "ChatGPT weekly", remaining: 60, reset: checked + 72 * hour, history }
+  const { route, details, tick, finish, replace } = await windowFixture([row], checked)
+  route("openai")
+  press(details(), "Show usage history")
+  const chart = () => nodes(details()).find(node => node.key === "history")
+  chart().onPointerMove({ nx: 0.5 + 2 / chart().viewBox[0] })
+  expect(texts(details())).toContain(`monthDayTime:${point(5).checked}`)
+  replace([structuredClone(row)])
+  tick()
+  await finish()
+  expect(texts(details())).toContain(`monthDayTime:${point(5).checked}`)
+  chart().onPointerMove({ nx: 0.6 })
+  expect(texts(details())).toContain("No reading")
+  replace([{ ...row, history: [10, 9, 8, 7, 5, 4, 3, 2, 1, 0].map(point) }])
+  tick()
+  await finish()
+  expect(texts(details())).toContain(`monthDayTime:${point(4).checked}`)
+  chart().onPointerMove({ nx: 0.6, inside: false })
+  expect(texts(details())).toContain(`time:${checked}`)
 })
 
 test("a tiny allowance stays visible and a flat history needs no graph", async () => {
@@ -682,7 +759,7 @@ test("an isolated overnight check doesn't hide the morning curve or the full cha
   for (const width of [224, 440]) {
     const panel = details("chat", width)
     const plot = nodes(panel).find(n => n.key === "history")
-    expect(plot?.help).toContain("80% to 76%")
+    expect(plot?.label).toContain("80% to 76%")
     expect(plot.shapes.find(shape => shape.kind === "polyline").points).toHaveLength(8)
     expect(texts(panel)).toContain("Since first check")
     expect(texts(panel)).toContain("14 pts used")
@@ -717,7 +794,7 @@ test("after a sparse start, retain both covered runs and leave the gap blank", a
   route("openai")
   press(details(), "Show usage history")
   const plot = nodes(details()).find(n => n.key === "history")
-  expect(plot.help).toContain("48% to 40%")
+  expect(plot.label).toContain("48% to 40%")
   expect(plot.shapes.filter(shape => shape.kind === "polyline").map(line => line.points.length)).toEqual([4, 4])
   expect(texts(details())).toContain("48 pts used")
   expect(texts(details())).toContain("8 pts used")
@@ -742,8 +819,12 @@ test("well covered history breaks at gaps, with a dashed even-use line on the sa
   const guide = plot.shapes.find(shape => shape.dash)
   expect(guide.to[1]).toBeCloseTo(b.points.at(-1)[1])
   expect(guide.from[1]).toBeGreaterThan(a.points[0][1])
-  expect(plot.help).toContain("window start")
+  expect(plot.label).toContain("window start")
   expect(texts(details())).toContain("Even pace")
+  plot.onPointerMove({ nx: 0.5 })
+  expect(texts(details())).toContain("No reading")
+  plot.onHover({ entered: false })
+  expect(texts(details())).not.toContain("No reading")
 })
 
 test("sparse older history keeps the full change available when the last day has a chart", async () => {
@@ -795,10 +876,13 @@ test("a full month and a recent view use the same monthly baseline", async () =>
   const guide = () => chart().shapes.find(shape => shape.dash)
   expect(line().points).toHaveLength(3073)
   expect(guide().from[1]).toBeCloseTo(line().points[0][1])
-  expect(chart().help).toContain("first check")
+  expect(chart().label).toContain("first check")
   expect(texts(view())).toContain("Last 32d 0h")
   expect(texts(view())).toContain("96 pts used")
+  chart().onPointerMove({ nx: 0 })
+  expect(texts(view())).toContain(`monthDayTime:${history[0].checked}`)
   press(view(), "Show last 24 hours")
+  expect(texts(view())).not.toContain(`monthDayTime:${history[0].checked}`)
   expect(texts(view())).toContain("3 pts used")
   expect(line().points).toHaveLength(97)
   expect(guide().from[1]).toBeLessThan(line().points[0][1])
