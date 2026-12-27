@@ -303,8 +303,8 @@ function allowance(row, name, number, current, open, panel, toggle) {
   const label = row.label + (number ? " " + number : "")
   const countdown = resetLabel(time)
   const summary = ui.col({
-    role: "button", focusable: true, w: "full", py: 12, px: 6, gap: 8, radius: 6,
-    hoverGroup: true, onPress: toggle,
+    role: "button", focusable: true, w: "full", my: 6, py: 6, px: 6, gap: 8, radius: 6,
+    hover: "surface-hover", press: "surface-press", onPress: toggle,
     label: (open ? "Collapse " : "Expand ") + label + ", " + value + " left, " + countdown + (current ? ", current provider" : ""),
     help: (current ? "Current provider · " : "") + (exact ? "Resets " + exact : row.label),
   }, [
@@ -314,12 +314,7 @@ function allowance(row, name, number, current, open, panel, toggle) {
       open ? null : ui.row({ w: 42, shrink: false, justify: "end" }, [
         ui.text(value, { ...line, weight: "medium", tabular: true, noWrap: true }),
       ]),
-      ui.box({ w: 12, h: 12, shrink: false }, [
-        ui.box({ pin: { left: -4, top: -4 }, w: 20, h: 20, radius: 4, fill: "surface-hover", revealOnHover: true }),
-        ui.icon(open ? "chevron-down" : "chevron-right", {
-          pin: { left: 0, top: 0 }, size: 12, color: "icon-weak", hoverGroupColor: "icon-strong",
-        }),
-      ]),
+      ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
     ]),
     !open ? track(row.remaining) : null,
     !open && narrow ? ui.text((stacked && period ? period + " · " : "") + countdown,
