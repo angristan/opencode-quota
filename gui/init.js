@@ -103,7 +103,13 @@ function pace(row, checked, dates) {
   const minimum = length === 5 * hour ? hour / 2 : 6 * hour
   if (elapsed < minimum || used < 0) return { timeLeft, budget }
   const start = length ? row.reset - length : first.checked
-  return { timeLeft, budget, using: rate(used / elapsed),
+  // Compare against the same straight line as the history chart.
+  const expected = length ? timeLeft : first.remaining * left / (row.reset - start)
+  const delta = expected - row.remaining
+  const amount = Math.round(Math.abs(delta) * 10) / 10
+  const summary = amount === 0 ? "On pace" : "You’ve used " + amount + (amount === 1 ? " point" : " points") +
+    (delta > 0 ? " more" : " less") + " than expected."
+  return { timeLeft, budget, summary, using: rate(used / elapsed),
     help: "Average use since " + dates.Date(start, "monthDayTime") + (length ? " (window start)." : " (first check).") }
 }
 
@@ -189,7 +195,7 @@ function curve(row, plot, panel) {
   ])
 }
 
-function changeSummary(row, dates, first, end, count) {
+function changeSummary(row, dates, first, end, count, label) {
   const span = end - first.checked
   if (span <= 0) return null
   const spent = first.remaining - row.remaining
@@ -201,7 +207,7 @@ function changeSummary(row, dates, first, end, count) {
     : minutes >= 60 ? Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "")
     : minutes ? minutes + "m" : "<1m"
   const help = count + " checks · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(end, "monthDayTime")
-  return metric("Last " + duration, change, help)
+  return metric(label || "Last " + duration, change, help)
 }
 
 function history(row, panel) {
@@ -209,17 +215,18 @@ function history(row, panel) {
   const samples = row.history
   if (!samples || samples.length < 2) return null
   const end = samples[samples.length - 1].checked
-  const summary = changeSummary(row, dates, samples[0], end, samples.length)
   const full = series(samples)
   const recent = (full?.span ?? end - samples[0].checked) > day
     ? series(samples.filter(s => s.checked >= end - day)) : null
   const canZoom = full && recent
   const showRecent = canZoom && state.recent === row.label
   const plot = showRecent ? recent : full ?? recent
+  const partial = plot && plot.first !== samples[0]
+  const summary = changeSummary(row, dates, samples[0], end, samples.length, partial ? "Since first check" : null)
   if (!plot) return summary
   return ui.col({ w: "full", gap: 6 }, [
     showRecent ? null : summary,
-    plot.first !== samples[0] ? changeSummary(row, dates, plot.first, end, plot.count) : null,
+    partial ? changeSummary(row, dates, plot.first, end, plot.count) : null,
     canZoom ? ui.row({ w: "full", align: "center" }, [
       ui.text("Remaining quota", { ...muted, grow: 1, shrink: true, minW: 0, wrap: true }),
       ui.row({ ...button, label: showRecent ? "Show full window" : "Show last 24 hours",
@@ -250,30 +257,50 @@ function meter(remaining, timeLeft, width) {
   return ui.canvas({ key: "remaining", role: "img", label: help, help, w: "full", h: 30, viewBox: [width, 30], shapes })
 }
 
-function detail(row, panel) {
+function usageHistory(row, label, panel, rates) {
+  const { state, changed, dates, scope } = panel
+  const { using, budget, help } = rates
+  if (!using && !budget && row.previousRemaining == null && !(row.history?.length > 1)) return null
+  const open = state.history?.scope === scope && state.history.label === label
+  const header = ui.row({
+    ...button, w: "full", gap: 6, px: 0, label: (open ? "Hide" : "Show") + " usage history for " + label,
+    onPress: () => { state.history = open ? null : { scope, label }; changed.Fire() },
+  }, [
+    ui.text("Usage history", { ...line, weight: "medium", grow: 1, shrink: true, minW: 0 }),
+    ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
+  ])
+  if (!open) return header
+  return ui.col({ key: "usage-history", w: "full", gap: 8 }, [
+    header,
+    using ? metric("Using", using, help) : null,
+    budget ? metric("Budget", budget, "Percentage points available at a steady pace until reset.") : null,
+    row.previousRemaining != null ? metric("Last time at this point", percent(row.previousRemaining) + " left",
+      "Remaining quota at about this point in the previous window.") : null,
+    history(row, panel),
+  ])
+}
+
+function detail(row, label, panel) {
   const { checked, dates, width, shared } = panel
-  const { status, using, help, timeLeft, budget } = pace(row, checked, dates)
+  const rates = pace(row, checked, dates)
+  const { status, summary, timeLeft } = rates
   const time = shared ? "" : resetTime(row.reset)
-  const inline = using && width >= (budget ? 385 : 250)
-  const budgetHelp = "Percentage points available at a steady pace until reset."
   return ui.col({ w: "full", gap: 10, px: 6, pb: 14 }, [
     ui.row({ w: "full", gap: 6, align: "center" }, [
       ui.text(percent(row.remaining), { ...line, weight: "medium", size: 23, lineHeight: 28, tracking: -0.5, tabular: true }),
       ui.text("left", { ...line, color: "text-muted", grow: 1, noWrap: true }),
       status ? ui.text(status, { ...muted, color: "text-chrome" }) : null,
-      inline ? ui.text("Using " + using, { ...muted, color: "text-chrome", help, tabular: true }) : null,
-      inline && budget ? ui.text("· Budget " + budget, { ...muted, help: budgetHelp, tabular: true }) : null,
     ]),
     meter(row.remaining, timeLeft, width),
-    using && !inline ? metric("Using", using, help) : null,
-    budget && !inline ? metric("Budget", budget, budgetHelp) : null,
+    summary ? ui.text(summary, { ...muted, w: "full", wrap: true,
+      help: "Compared with spending the allowance evenly from " +
+        (timeLeft == null ? "the first check" : "the start of the window") + " until reset.",
+    }) : null,
     metric(time && time !== "Reset due" ? "Resets in " + time : "Resets",
       row.reset ? dates.Date(row.reset, "monthDayTime") : "Unknown",
       row.reset ? dates.Date(row.reset, "monthDayTimeZone") : undefined),
     row.spending ? spending(row.spending, dates) : null,
-    row.previousRemaining != null ? metric("Last time at this point", percent(row.previousRemaining) + " left",
-      "Remaining quota at about this point in the previous window.") : null,
-    history(row, panel),
+    usageHistory(row, label, panel, rates),
     activity(row.label, panel, { line, muted, micro, metric, track }),
   ])
 }
@@ -341,7 +368,7 @@ function allowance(row, name, number, current, open, panel, toggle) {
     !open && narrow ? ui.text((stacked && period ? period + " · " : "") + countdown,
       { ...muted, tabular: true, wrap: true, w: "full" }) : null,
   ])
-  return ui.col({ key: label, w: "full" }, [summary, open ? detail(row, panel) : null])
+  return ui.col({ key: label, w: "full" }, [summary, open ? detail(row, label, panel) : null])
 }
 
 module.exports = plugin.defineWindow(ctx => {
@@ -456,9 +483,9 @@ module.exports = plugin.defineWindow(ctx => {
         ui.text(updated, { ...line, grow: 1, shrink: true, minW: 0, wrap: true }),
         refreshButton(state),
       ])
-      const panel = { checked: state.checked, dates, width: Math.max(120, width - 2 * pad), server, state, changed }
-      const sections = []
       const scope = session.id + ":" + active
+      const panel = { checked: state.checked, dates, width: Math.max(120, width - 2 * pad), server, state, changed, scope }
+      const sections = []
       if (selection?.scope !== scope) selection = null
       const primary = lowest(state.rows.filter(row => active && row.label.startsWith(active)))
       const selected = selection ? state.rows.filter(row => row.label === selection.label)[Math.max(0, selection.number - 1)] : primary
