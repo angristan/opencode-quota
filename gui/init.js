@@ -213,19 +213,20 @@ function history(row, panel) {
   const full = series(samples)
   const recent = (full?.span ?? end - samples[0].checked) > day
     ? series(samples.filter(s => s.checked >= end - day)) : null
-  const showRecent = recent && state.recent === row.label
-  const plot = showRecent ? recent : full
-  if (!plot && !recent) return summary
+  const canZoom = full && recent
+  const showRecent = canZoom && state.recent === row.label
+  const plot = showRecent ? recent : full ?? recent
+  if (!plot) return summary
   return ui.col({ w: "full", gap: 6 }, [
     showRecent ? null : summary,
-    plot && plot.first !== samples[0] ? changeSummary(row, dates, plot.first, end, plot.count) : null,
-    recent ? ui.row({ w: "full", align: "center" }, [
+    plot.first !== samples[0] ? changeSummary(row, dates, plot.first, end, plot.count) : null,
+    canZoom ? ui.row({ w: "full", align: "center" }, [
       ui.text("Remaining quota", { ...muted, grow: 1, shrink: true, minW: 0, wrap: true }),
       ui.row({ ...button, label: showRecent ? "Show full window" : "Show last 24 hours",
         onPress: () => { state.recent = showRecent ? null : row.label; changed.Fire() },
       }, [ui.text(showRecent ? "Full window" : "View 24h", muted)]),
     ]) : null,
-    plot ? curve(row, plot, panel) : null,
+    curve(row, plot, panel),
   ])
 }
 

@@ -684,6 +684,22 @@ test("sparse older history keeps the full change available when the last day has
   expect(nodes(details()).some(n => n.key === "history")).toBe(true)
 })
 
+test("show a usable last day automatically when the final run is flat", async () => {
+  const checked = Date.now()
+  const history = [[72, 90], [6, 60], [5, 58], [4, 56], [2, 55], [1, 55], [0.5, 55], [0, 55]]
+    .map(([hours, remaining]) => ({ checked: checked - hours * 3600000, remaining }))
+  const { route, details } = await windowFixture([{
+    label: "ChatGPT weekly", remaining: 55, reset: checked + 86400000, history,
+  }], checked)
+  route("openai")
+  const panel = details()
+  expect(texts(panel)).toContain("35 pts used")
+  expect(texts(panel)).toContain("5 pts used")
+  expect(texts(panel)).not.toContain("View 24h")
+  const plot = nodes(panel).find(n => n.key === "history")
+  expect(plot.shapes.filter(shape => shape.kind === "polyline").map(line => line.points.length)).toEqual([3, 4])
+})
+
 test("a full month and a recent view use the same monthly baseline", async () => {
   const checked = Date.now()
   const day = 86400000
