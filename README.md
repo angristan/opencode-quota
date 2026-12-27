@@ -17,14 +17,13 @@ collapse it. Hover over the meter for the percentage of time left, or over
 the reset date for the time zone. Mistral Vibe and API share a countdown
 when their reset times match.
 
+- **Using** is the average rate since the start of a weekly or five-hour
+  window. For other allowances it starts at the first saved check. The rate
+  appears after six hours, or after 30 minutes for a five-hour window.
 - **Budget** divides the remaining percentage points by the time until reset.
-  It switches to an hourly rate during the last day and disappears in the last hour.
-- **Est. empty** appears when steady use would exhaust an allowance before
-  reset. The estimate uses average consumption since the window began. It
-  needs six hours of a weekly window or 30 minutes of a five-hour window.
-  Other budgets need at least six hours of local observations in the same period.
-- **May run out early** flags a gap of at least one percentage point between
-  quota left and time left in a known window when no date estimate is shown.
+  If you’re using more than the budget, slowing down would help the allowance
+  last. Both rates switch to points per hour during the last day. The budget
+  disappears in the last hour.
 - **Spent** shows how much of a Mistral budget has been used, in the
   currency Mistral reports. **Est. spent** uses the initial monthly budget
   and percentage used when the exact amount is missing. This measures
@@ -35,17 +34,18 @@ when their reset times match.
 
 ### Reading the charts
 
-The change since the first saved check includes periods when the app was
-closed. For the first two hours the line shows remaining quota. After that,
-each bar shows the percentage points used in an hour, then in a day once
-there’s more than a day of history. Choose **View 24h** to see the last day
-by hour, or **Full window** to return to the daily view.
+The solid line tracks remaining quota. The dashed line shows how much would
+remain at an even pace: start with 100% at the beginning of a weekly or
+five-hour window, or with the first observed balance for a monthly allowance,
+and spend it steadily until reset. Below the dashed line means faster use.
 
-Bars count decreases at the time the plugin observed them. Each interval
-ends relative to the latest check, so a day covers 24 hours. Hover over a bar
-for its times and usage. A short muted mark means no observed decrease.
-Blank intervals have no usable checks. Bars exclude changes across gaps
-longer than 90 minutes, so their sum can differ from the change above.
+The change above the chart includes gaps between checks. The line breaks
+across gaps longer than 90 minutes. When the readings are too sparse or the
+balance is unchanged, only the summary appears. The chart needs at least
+four consecutive checks, 45 minutes of history and coverage of at least half
+the displayed timespan. When the last day has enough readings, choose
+**View 24h** to zoom in or **Full window** to restore the full summary.
+The summary follows the selected range.
 
 ### OpenCode activity
 
@@ -98,13 +98,24 @@ The GUI checks once a minute while loaded. The server caches a summary in
 memory for five minutes per location. The refresh button can request fresh
 data after ten seconds. A cached response adds no chart points.
 
+For checks while clients are closed, the OpenCode server runs one **Quota
+sampling** automation every 15 minutes (`*/15 * * * *`, Europe/Paris).
+It runs this command with a 45-second timeout, without a model:
+
+```sh
+opencode api post /api/rpc/local-quota/summary --data '{"input":{"refresh":true}}' |
+  jq -e '(.data.output // .output // .data.json.output).rows | any(.history | length > 0)' >/dev/null
+```
+
+The schedule belongs to the server and is separate from plugin installation.
+Pause or delete it before removing the plugin. The server must be running;
+missed readings cannot be reconstructed.
+
 The plugin stores the current reset window (up to 32 days) and one adjacent
-previous window per connection and allowance. It saves the first reading,
-then samples at most once every 30 minutes while the GUI checks quotas.
-The chart includes the latest live reading. The second check shows the
-change; the chart needs at least three readings and a change in quota.
-Earlier readings from before the plugin started collecting data cannot be
-recovered. Old samples are pruned on the next successful read, so disconnected
+previous window per connection and allowance. It saves the first successful
+reading in each quarter-hour and includes the latest live reading in the
+chart. The second check shows the change.
+Old samples are pruned on the next successful read, so disconnected
 accounts can retain data. The optional CLI reader has no stable connection ID
 and skips history.
 

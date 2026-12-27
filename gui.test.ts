@@ -169,18 +169,18 @@ test("pacing uses the check time and only known, unexpired windows", async () =>
   route("openai")
   const panel = JSON.stringify(details())
   expect(panel).toContain("Checked 3 min ago")
-  expect(texts(details())).toContain(`Est. empty monthDayTime:${checked + 21 * hour}`)
-  expect(texts(details())).toContain("5.7 pts/day")
-  expect(texts(details())).not.toContain("20 pts/hour")
+  expect(texts(details())).toContain("Using 22.9 pts/day")
+  expect(texts(details())).toContain("· Budget 5.7 pts/day")
+  expect(texts(details())).not.toContain("· Budget 20 pts/hour")
   expect(panel).toContain("Reset due")
   expect(texts(details())).toContain("API")
   expect(texts(details())).toContain("No quota data")
   expect(panel).toContain(`monthDayTime:${checked + 84 * hour}`)
   expect(panel).toContain(`monthDayTimeZone:${checked + 84 * hour}`)
   press(details(), "Expand ChatGPT 5h")
-  expect(texts(details())).toContain("20 pts/hour")
-  expect(texts(details())).toContain("On track")
-  expect(texts(details())).not.toContain("5.7 pts/day")
+  expect(texts(details())).toContain("· Budget 20 pts/hour")
+  expect(texts(details())).toContain("Using 20 pts/hour")
+  expect(texts(details())).not.toContain("· Budget 5.7 pts/day")
   press(details(), "Expand Mistral Vibe 5h")
   expect(texts(details())).not.toContain("Budget")
   press(details(), "Collapse Mistral Vibe 5h")
@@ -259,6 +259,7 @@ test("the header, chart and Quota tab use the neutral theme", async () => {
   const checked = Date.now()
   const history = [
     { checked: checked - 3600000, remaining: 15 },
+    { checked: checked - 2700000, remaining: 14 },
     { checked: checked - 1800000, remaining: 12 },
     { checked, remaining: 9 },
   ]
@@ -346,7 +347,7 @@ test("header indicator clears old readings while switching servers", async () =>
   expect(calls.at(-1)[3]).toBe("local")
 })
 
-test("two readings show the change and support monthly projections after six hours without a chart", async () => {
+test("monthly averages start after six hours, without an exhaustion prediction", async () => {
   const checked = Date.now()
   const hour = 3600000
   for (const hours of [1, 6]) {
@@ -356,17 +357,18 @@ test("two readings show the change and support monthly projections after six hou
     ])
     route("mistral")
     const panel = JSON.stringify(details())
-    expect(texts(details())).toContain("20 pts/day")
+    expect(texts(details())).toContain(hours === 6 ? "· Budget 20 pts/day" : "20 pts/day")
     expect(texts(details())).toContain("20 pts used")
     expect(texts(details())).toContain(`Last ${hours}h`)
     expect(nodes(details()).some(item => item.key === "history")).toBe(false)
     expect(panel).toContain("2 checks")
-    if (hours === 6) expect(panel).toContain(`Est. empty monthDayTime:${checked + 18 * hour}`)
-    else expect(panel).not.toContain("Est. empty")
+    if (hours === 6) expect(texts(details())).toContain("Using 80 pts/day")
+    else expect(panel).not.toContain("Using ")
+    expect(panel).not.toContain("Est. empty")
   }
 })
 
-test("only project exhaustion before reset and after enough usage time", async () => {
+test("a new window shows the budget before there is enough time for a useful rate", async () => {
   const checked = Date.now()
   const hour = 3600000
   const { details, route } = await windowFixture([
@@ -375,10 +377,10 @@ test("only project exhaustion before reset and after enough usage time", async (
   ], checked)
   route("openai")
   const panel = JSON.stringify(details())
-  expect(panel).toContain("May run out early")
+  expect(panel).not.toContain("Using ")
   expect(panel).toContain("98% of time left")
   press(details(), "Expand ChatGPT weekly")
-  expect(texts(details())).toContain("On track")
+  expect(texts(details())).toContain("Using 4.6 pts/day")
   expect(JSON.stringify(details())).toContain("28% of time left")
   expect(panel).not.toContain("Est. empty")
   expect(nodes(details()).some(item => item.key === "history")).toBe(false)
@@ -392,6 +394,7 @@ test("the meter compares remaining quota to time left and history uses elapsed t
     history: [
       { checked: checked - 2 * hour, remaining: 55 },
       { checked: checked - 1.5 * hour, remaining: 50 },
+      { checked: checked - 0.5 * hour, remaining: 42 },
       { checked, remaining: 25 },
     ],
   }], checked)
@@ -405,7 +408,7 @@ test("the meter compares remaining quota to time left and history uses elapsed t
   expect(meter.shapes.at(-1).points[1][0]).toBeCloseTo(meter.viewBox[0] / 2)
   const chart = nodes(panel).find(item => item.key === "history")
   expect(texts(panel).filter(text => text.startsWith("time:"))).toEqual([`time:${checked - 2 * hour}`, `time:${checked}`])
-  const [a, b, c] = chart.shapes[1].points
+  const [a, b, , c] = chart.shapes[1].points
   expect((b[0] - a[0]) / (c[0] - a[0])).toBeCloseTo(0.25)
   expect(a[1]).toBeLessThan(c[1])
   expect(texts(panel)).toContain("30 pts used")
@@ -459,7 +462,7 @@ test("a spent weekly quota keeps its time marker and tooltip", async () => {
   expect(nodes(details()).find(item => item.key === "remaining").shapes.at(-1).kind).toBe("polygon")
 })
 
-test("the first reading shows the budget without inventing a trend", async () => {
+test("a known weekly window supports a rate from the first check", async () => {
   const checked = Date.now()
   const { details, route } = await windowFixture([{
     label: "ChatGPT weekly", remaining: 77, reset: checked + 6 * 86400000,
@@ -467,8 +470,9 @@ test("the first reading shows the budget without inventing a trend", async () =>
   }], checked)
   route("openai")
   const panel = JSON.stringify(details())
-  expect(texts(details())).toContain("12.8 pts/day")
-  expect(panel).toContain(`monthDayTime:${Math.round(checked + 86400000 * 77 / 23)}`)
+  expect(texts(details())).toContain("· Budget 12.8 pts/day")
+  expect(panel).toContain("Using 23 pts/day")
+  expect(panel).not.toContain("Est. empty")
   expect(nodes(details()).some(item => item.key === "history")).toBe(false)
 })
 
@@ -557,56 +561,90 @@ test("activity failure, missing previous data and zero steps leave quota usable"
   expect(texts(details())).not.toContain("Activity unavailable")
 })
 
-test("daily and hourly bars leave missing data blank and exclude long gaps from peak usage", async () => {
+test("an overnight gap keeps the net change and rates without a misleading chart", async () => {
+  const checked = Date.now()
+  const minute = 60000
+  const history = [[506, 98], [6, 94], [0, 93]].map(([offset, remaining]) => ({ checked: checked - offset * minute, remaining }))
+  const { route, details } = await windowFixture([{
+    label: "ChatGPT weekly", remaining: 93, reset: checked + (7 * 1440 - 566) * minute, history,
+  }], checked)
+  route("openai")
+  const panel = details()
+  expect(texts(panel)).toContain("5 pts used")
+  expect(texts(panel)).toContain("Last 8h 26m")
+  expect(texts(panel)).toContain("Using 17.8 pts/day")
+  expect(texts(panel)).toContain("· Budget 14.1 pts/day")
+  expect(texts(details("chat", 224))).toContain("17.8 pts/day")
+  expect(nodes(panel).some(n => n.key === "history")).toBe(false)
+  expect(JSON.stringify(panel)).not.toMatch(/Est\. empty|Hourly use|Peak |90 min/)
+  history.splice(2, 0, { checked: checked - 5 * minute, remaining: 94 })
+  expect(nodes(details()).some(n => n.key === "history")).toBe(false)
+})
+
+test("well covered history breaks at gaps, with a dashed even-use line on the same scale", async () => {
   const checked = Date.now()
   const hour = 3600000
-  const history = [[72, 100], [71, 96], [3, 35], [2, 33], [1, 33], [0, 30]]
-    .map(([offset, remaining]) => ({ checked: checked - offset * hour, remaining }))
-  const { route, details } = await windowFixture([{ label: "ChatGPT weekly", remaining: 30, history }], checked)
-  route("openai")
-  const chart = () => nodes(details("chat", 230)).find(item => item.key === "consumption")
-  expect(texts(details())).toContain("70 pts used")
-  expect(texts(details())).toContain("Last 3d 0h")
-  expect(chart().children).toHaveLength(3)
-  expect(chart().label).toBe("Daily use · Peak 5 pts")
-  expect(chart().children[1].help).toContain("No data")
-  expect(chart().children[2].help).toContain("5 pts used")
-  press(details(), "Show hourly")
-  expect(chart().children).toHaveLength(24)
-  expect(chart().label).toBe("Hourly use · Peak 3 pts")
-  expect(chart().children.at(-2).help).toContain("0 pts used")
-  expect(chart().children.at(-1).children[0].h).toBe(46)
-  press(details(), "Show daily")
-  expect(chart().children).toHaveLength(3)
-})
-
-test("usage across a gap is included in the net change but never attributed to a specific hour", async () => {
-  const checked = Date.now()
-  const history = [[210, 100], [30, 80], [0, 80]]
-    .map(([minutes, remaining]) => ({ checked: checked - minutes * 60000, remaining }))
-  const { route, details } = await windowFixture([{ label: "ChatGPT weekly", remaining: 80, history }], checked)
-  route("openai")
-  const view = details()
-  expect(texts(view)).toContain("20 pts used")
-  expect(texts(view)).toContain("No drops between nearby checks")
-  expect(texts(view)).toContain("Chart excludes gaps over 90 min.")
-  expect(nodes(view).some(node => node.key === "consumption")).toBe(false)
-})
-
-test("a full billing history fits into 32 daily bars on a narrow panel", async () => {
-  const checked = Date.now()
-  const history = Array.from({ length: 1537 }, (_, i) => ({
-    checked: checked - (1536 - i) * 1800000, remaining: 100 - i / 16,
+  const history = [8, 7, 6, 5, 3, 2, 1, 0].map(offset => ({
+    checked: checked - offset * hour, remaining: 50 + offset * 2,
   }))
-  const { route, details } = await windowFixture([], checked, [{ label: "Gemini Ultra", remaining: 4, history }])
+  const { route, details } = await windowFixture([{
+    label: "ChatGPT weekly", remaining: 50, reset: checked + 84 * hour, history,
+  }], checked)
+  route("openai")
+  const plot = nodes(details()).find(node => node.key === "history")
+  const [a, b] = plot.shapes.filter(shape => shape.kind === "polyline")
+  expect(a.points).toHaveLength(4)
+  expect(b.points).toHaveLength(4)
+  expect(a.points.at(-1)[0]).toBeLessThan(b.points[0][0])
+  const guide = plot.shapes.find(shape => shape.dash)
+  expect(guide.to[1]).toBeCloseTo(b.points.at(-1)[1])
+  expect(guide.from[1]).toBeGreaterThan(a.points[0][1])
+  expect(plot.help).toContain("window start")
+  expect(texts(details())).toContain("Even pace")
+})
+
+test("sparse older history keeps the full change available when the last day has a chart", async () => {
+  const checked = Date.now()
+  const history = [[72, 90], [3, 60], [2, 58], [1, 57], [0, 55]]
+    .map(([hours, remaining]) => ({ checked: checked - hours * 3600000, remaining }))
+  const { route, details } = await windowFixture([{
+    label: "ChatGPT weekly", remaining: 55, reset: checked + 86400000, history,
+  }], checked)
+  route("openai")
+  expect(texts(details())).toContain("35 pts used")
+  expect(nodes(details()).some(n => n.key === "history")).toBe(false)
+  press(details(), "Show last 24 hours")
+  expect(texts(details())).toContain("5 pts used")
+  expect(nodes(details()).some(n => n.key === "history")).toBe(true)
+  press(details(), "Show full window")
+  expect(texts(details())).toContain("35 pts used")
+})
+
+test("a full month and a recent view use the same monthly baseline", async () => {
+  const checked = Date.now()
+  const day = 86400000
+  const history = Array.from({ length: 3073 }, (_, i) => ({
+    checked: checked - (3072 - i) * 900000, remaining: 100 - i / 32,
+  }))
+  const { route, details } = await windowFixture([], checked, [{
+    label: "Gemini Ultra", remaining: 4, reset: checked + 2 * day, history,
+  }])
   route("google-ai-plan")
-  const view = details("chat", 224)
-  const chart = nodes(view).find(item => item.key === "consumption")
-  expect(chart.children).toHaveLength(32)
-  expect(chart.children.every(bin => bin.help.endsWith("3 pts used"))).toBe(true)
-  expect(texts(view)).toContain("7 days")
-  expect(texts(view)).toContain("Last 32d 0h")
-  expect(texts(view)).toContain("96 pts used")
+  const view = () => details("chat", 224)
+  const chart = () => nodes(view()).find(item => item.key === "history")
+  const line = () => chart().shapes.find(shape => shape.kind === "polyline")
+  const guide = () => chart().shapes.find(shape => shape.dash)
+  expect(line().points).toHaveLength(3073)
+  expect(guide().from[1]).toBeCloseTo(line().points[0][1])
+  expect(chart().help).toContain("first check")
+  expect(texts(view())).toContain("Last 32d 0h")
+  expect(texts(view())).toContain("96 pts used")
+  press(view(), "Show last 24 hours")
+  expect(texts(view())).toContain("3 pts used")
+  expect(line().points).toHaveLength(97)
+  expect(guide().from[1]).toBeLessThan(line().points[0][1])
+  press(view(), "Show full window")
+  expect(line().points).toHaveLength(3073)
 })
 
 test("reported and estimated Mistral spend remain distinct", async () => {

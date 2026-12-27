@@ -18,19 +18,22 @@ function memory() {
   }
 }
 
-test("keeps the first sample, appends the latest once and samples every half hour", async () => {
+test("stores the first check in each UTC quarter-hour and includes the live check once", async () => {
   const storage = memory()
-  const read = async (minutes: number, remaining: number) =>
-    (await withHistory(storage, "a", { ...budget, remaining }, minutes * minute)).history
-  const first = { checked: minute, remaining: 100 }
-  expect(await read(1, 100)).toEqual([first])
-  expect(await read(6, 90)).toEqual([first, { checked: 6 * minute, remaining: 90 }])
-  expect(await read(26, 80)).toEqual([first, { checked: 26 * minute, remaining: 80 }])
-  expect(storage.counts()).toEqual([3, 1])
-  const second = { checked: 31 * minute, remaining: 71.5 }
-  expect(await read(31, 71.5)).toEqual([first, second])
-  expect(await read(31, 71.5)).toEqual([first, second])
-  expect(await read(32, 0)).toEqual([first, second, { checked: 32 * minute, remaining: 0 }])
+  const read = async (checked: number, remaining: number) =>
+    (await withHistory(storage, "a", { ...budget, remaining }, checked)).history
+  const first = { checked: 15 * minute - 1, remaining: 100 }
+  const second = { checked: 15 * minute, remaining: 90 }
+  expect(await read(first.checked, 100)).toEqual([first])
+  expect(await read(second.checked, 90)).toEqual([first, second])
+  expect(await read(second.checked, 85)).toEqual([first, { ...second, remaining: 85 }])
+  expect(await read(26 * minute, 80)).toEqual([first, second, { checked: 26 * minute, remaining: 80 }])
+  const third = { checked: 30 * minute + 8000, remaining: 71.5 }
+  const fourth = { checked: 45 * minute + 1000, remaining: 60 }
+  expect(await read(third.checked, 71.5)).toEqual([first, second, third])
+  expect(await read(fourth.checked, 60)).toEqual([first, second, third, fourth])
+  expect(storage.counts()).toEqual([6, 4])
+  expect(storage.values()[0].samples).toEqual([first, second, third, fourth])
 })
 
 test("keeps a full month, migrates existing keys and caps stored and live history at 32 days", async () => {
@@ -42,6 +45,9 @@ test("keeps a full month, migrates existing keys and caps stored and live histor
   expect(row.history).toHaveLength(32 * 48 + 1)
   expect(row.history![0].checked).toBe(30 * minute)
   expect(storage.values()).toEqual([{ reset, samples: row.history!.slice(0, -1) }])
+  const next = await withHistory(storage, "a", { ...budget, reset }, 32 * day + 15 * minute)
+  expect(storage.values()[0].samples).toEqual([...samples.slice(1), { checked: 32 * day + 15 * minute, remaining: 70 }])
+  expect(next.history).toEqual(storage.values()[0].samples)
 })
 
 test("compares the same elapsed time in adjacent fixed windows, returning only current history", async () => {
@@ -125,13 +131,30 @@ test("skips idle gaps, missed windows and early comparisons", async () => {
   expect(storage.values()[0].previous).toBeUndefined()
 })
 
+test("keeps the half-hour comparison threshold and tolerance across jittered slots", async () => {
+  const storage = memory()
+  const read = (reset: number, checked: number, remaining: number) =>
+    withHistory(storage, "a", { label: "ChatGPT 5h", reset, remaining }, checked)
+  const length = 5 * hour
+  await read(length, 15 * minute, 99)
+  await read(length, 30 * minute - 1, 95)
+  await read(length, 30 * minute, 90)
+  await read(length, 2 * hour, 60)
+  const start = length + 20 * minute
+  const reset = start + length
+  expect((await read(reset, start + 15 * minute, 80)).previousRemaining).toBeUndefined()
+  expect((await read(reset, start + 30 * minute, 70)).previousRemaining).toBe(90)
+  expect((await read(reset, start + 2 * hour + 30 * minute, 50)).previousRemaining).toBe(60)
+  expect((await read(reset, start + 2 * hour + 30 * minute + 1, 50)).previousRemaining).toBeUndefined()
+})
+
 test("preserves small timestamp corrections, and never promotes an unexpired or mismatched reset", async () => {
   const storage = memory()
   const read = (reset: number, checked: number) =>
     withHistory(storage, "a", { label: "ChatGPT 5h", reset, remaining: 50 }, checked)
   await read(5 * hour, hour)
-  expect((await read(5 * hour + 1000, 2 * hour)).history).toHaveLength(2)
-  const corrected = await read(6 * hour, 3 * hour)
+  expect((await read(5 * hour + 30 * minute, 2 * hour)).history).toHaveLength(2)
+  const corrected = await read(6 * hour + 1, 3 * hour)
   expect(corrected.history).toEqual([{ checked: 3 * hour, remaining: 50 }])
   expect(storage.values()[0].previous).toBeUndefined()
   expect((await read(12 * hour, 9 * hour)).previousRemaining).toBeUndefined()

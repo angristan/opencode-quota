@@ -7,8 +7,9 @@ type Period = { start?: number; reset: number; samples: Sample[] }
 type Previous = Period & { start: number }
 // The current period keeps the original storage shape. Never nest older periods.
 type Saved = Period & { previous?: Previous }
-const interval = 30 * 60_000
-const hour = 2 * interval
+const quarterHour = 15 * 60_000
+const tolerance = 30 * 60_000
+const hour = 60 * 60_000
 const day = 24 * hour
 const limit = 32 * day
 
@@ -29,12 +30,19 @@ function validSample(point: Sample | undefined, reset: number): point is Sample 
   return !!point && Number.isSafeInteger(point.checked) && point.checked < reset && valid(point.remaining)
 }
 
+// Keep the first actual check in each UTC quarter-hour, even when the
+// next scheduled check arrives slightly less than 15 minutes later.
+function newSlot(points: Sample[], checked: number) {
+  const last = points.at(-1)
+  return !last || Math.floor(checked / quarterHour) > Math.floor(last.checked / quarterHour)
+}
+
 function samples(period: Period, since: number) {
   const values: Sample[] = []
   if (!Array.isArray(period.samples)) return values
   for (const point of period.samples) {
     if (!validSample(point, period.reset) || point.checked < since) continue
-    if (values.length && point.checked - values.at(-1)!.checked < interval) continue
+    if (!newSlot(values, point.checked)) continue
     values.push({ checked: point.checked, remaining: point.remaining })
   }
   return values
@@ -66,7 +74,7 @@ function previousPeriod(label: string, period: Saved | undefined, reset: number,
   if (!period || !Number.isSafeInteger(period.reset) || period.reset > checked) return
   const length = duration(label)
   const gap = reset - period.reset
-  if (length ? Math.abs(gap - length) > interval : !monthly(label) || !monthLength(gap)) return
+  if (length ? Math.abs(gap - length) > tolerance : !monthly(label) || !monthLength(gap)) return
   const start = length ? period.reset - length : monthStart(period, reset)
   if (!Number.isSafeInteger(start) || (!length && !monthLength(period.reset - start))) return
   const points = samples(period, start)
@@ -74,12 +82,12 @@ function previousPeriod(label: string, period: Saved | undefined, reset: number,
 }
 
 function comparable(previous: Previous, elapsed: number) {
-  if (elapsed < interval) return
+  if (elapsed < tolerance) return
   const target = previous.start + elapsed
   if (target >= previous.reset || target < previous.samples[0].checked) return
   // Use an actual nearby reading. A half-hour discrepancy would dominate
   // the comparison just after a reset, so also bound it relative to elapsed time.
-  let distance = Math.min(interval, elapsed / 4)
+  let distance = Math.min(tolerance, elapsed / 4)
   let remaining: number | undefined
   for (const point of previous.samples) {
     const delta = Math.abs(point.checked - target)
@@ -112,7 +120,7 @@ export async function withHistory(storage: Storage, connection: string | undefin
     const saved = await storage.get(key) as Saved | undefined
     const length = duration(row.label)
     const same = saved && Number.isSafeInteger(saved.reset) && saved.reset > checked &&
-      Math.abs(saved.reset - reset) <= interval
+      Math.abs(saved.reset - reset) <= tolerance
     const current = same ? samples(saved, checked - (length ?? limit)) : []
     history = [...current.filter(point => point.checked < checked), latest]
     // A delayed check must not overwrite a newer sample or undo a rollover.
@@ -127,7 +135,7 @@ export async function withHistory(storage: Storage, connection: string | undefin
       const start = length ? reset - length : previous.reset
       previousRemaining = comparable(previous, checked - start)
     }
-    const due = !current.length || checked - current.at(-1)!.checked >= interval
+    const due = newSlot(current, checked)
     if (due || (same && current.length !== saved.samples.length)) {
       await storage.set(key, { reset, samples: due ? history : current, ...(previous && { previous }) })
     }

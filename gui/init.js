@@ -94,93 +94,98 @@ function pace(row, checked, dates) {
   if (row.remaining === 0) return { status: "Limit reached", timeLeft }
   if (left <= 0 || (length && left > length)) return {}
 
-  const daily = left >= day
-  const allowance = row.remaining * (daily ? day : hour) / left
-  const budget = left >= hour ? points(allowance) + (daily ? " pts/day" : " pts/hour") : null
+  const unit = left >= day ? day : hour
+  const rate = value => points(value * unit) + (unit === day ? " pts/day" : " pts/hour")
+  const budget = left >= hour ? rate(row.remaining / left) : null
   const first = row.history?.[0]
   const elapsed = length ? length - left : first ? checked - first.checked : 0
   const used = length ? 100 - row.remaining : first ? first.remaining - row.remaining : 0
-  const enough = elapsed >= (length ? Math.min(length / 10, 6 * hour) : 6 * hour)
-  const empty = enough && used > 0 ? checked + elapsed * row.remaining / used : null
-  if (empty && empty < row.reset && empty > Date.now()) {
-    return { budget, timeLeft, estimate: dates.Date(Math.round(empty), "monthDayTime"),
-      help: length ? "If average use since the start of this window continues."
-        : "If average use since " + dates.Date(first.checked, "monthDayTime") + " continues." }
-  }
-  if (!length) return { budget }
-  return { budget, timeLeft, status: row.remaining <= timeLeft - 1 ? "May run out early" : "On track",
-    help: percent(timeLeft) + " of time left at the last check" }
+  const minimum = length === 5 * hour ? hour / 2 : 6 * hour
+  if (elapsed < minimum || used < 0) return { timeLeft, budget }
+  const start = length ? row.reset - length : first.checked
+  return { timeLeft, budget, using: rate(used / elapsed),
+    help: "Average use since " + dates.Date(start, "monthDayTime") + (length ? " (window start)." : " (first check).") }
 }
 
-// A change belongs to the check that observed it. Never allocate a change
-// across hours when the client was asleep or the provider was unreachable.
-function consumption(samples, panel, span) {
-  const { state, changed, dates, width } = panel
-  const end = samples[samples.length - 1].checked
-  const daily = span > day && !state.hourly
-  const unit = daily ? day : hour
-  const count = Math.min(daily ? 32 : 24, Math.ceil(span / unit))
-  const start = end - count * unit
-  const bins = Array.from({ length: count }, () => ({ used: 0, checks: 0 }))
-  let gap = false
-  for (let i = samples.length - 1; i > 0 && samples[i].checked > start; i--) {
-    const after = samples[i], before = samples[i - 1]
-    if (after.checked - before.checked > 90 * 60000) {
-      gap = true
-      continue
-    }
-    const bin = bins[Math.ceil((after.checked - start) / unit) - 1]
-    bin.used += Math.max(0, before.remaining - after.remaining)
-    bin.checks++
+const maxGap = 90 * 60000
+
+// Leave missing intervals blank. Don't draw a graph dominated by idle time.
+function series(samples) {
+  if (samples.length < 4) return
+  const first = samples[0], last = samples[samples.length - 1]
+  const span = last.checked - first.checked
+  if (span < 45 * 60000) return
+  let covered = 0, low = first.remaining, high = first.remaining
+  const runs = [[first]]
+  for (let i = 1; i < samples.length; i++) {
+    const sample = samples[i]
+    const gap = sample.checked - samples[i - 1].checked
+    if (gap > maxGap) runs.push([])
+    else covered += gap
+    runs[runs.length - 1].push(sample)
+    low = Math.min(low, sample.remaining)
+    high = Math.max(high, sample.remaining)
   }
-  const peak = Math.max(...bins.map(bin => bin.used))
-  const date = ms => dates.Date(ms, daily ? "monthDay" : "time")
-  const help = "Observed drops in percentage points. Gaps over 90 minutes are excluded."
-  const toggle = span > day ? ui.row({
-    ...button, label: daily ? "Show hourly use for the last 24 hours" : "Show daily use for the full window",
-    onPress: () => { state.hourly = daily; changed.Fire() },
-  }, [ui.text(daily ? "View 24h" : "Full window", muted)]) : null
-  const title = daily ? "Daily use" : "Hourly use"
-  const children = [ui.row({ w: "full", align: "center", gap: 4 }, [
-    ui.text(title, { ...muted, grow: 1, help }),
-    toggle,
-  ])]
-  if (!peak) {
-    const text = bins.some(bin => bin.checks) ? "No drops between nearby checks" : "No checks close enough together"
-    children.push(ui.text(text, { ...micro, wrap: true, w: "full", help }))
-  } else {
-    const peakLabel = "Peak " + points(peak) + (points(peak) === "1" ? " pt" : " pts")
-    const barWidth = Math.max(2, Math.min(24, Math.floor(width / count) - 3))
-    children.push(ui.row({ key: "consumption", w: "full", h: 46, gap: 2, role: "img", label: title + " · " + peakLabel },
-      bins.map((bin, i) => {
-        const from = Math.max(start + i * unit, samples[0].checked)
-        const to = start + (i + 1) * unit
-        const value = bin.checks ? points(bin.used) + (points(bin.used) === "1" ? " pt used" : " pts used") : "No data"
-        const range = dates.Date(from, "monthDayTime") + " – " + dates.Date(to, "monthDayTime")
-        return ui.col({ grow: 1, minW: 0, h: "full", align: "center", justify: "end", help: range + " · " + value }, [
-          bin.checks ? ui.box({ w: barWidth, h: bin.used ? Math.max(3, 46 * bin.used / peak) : 2,
-            radius: 2, fill: bin.used ? "icon-base" : "surface-3" }) : null,
-        ])
-      })))
-    children.push(ui.row({ w: "full", justify: "between", gap: 4, help }, [
-      ui.text(span >= day && !daily ? "−24h" : date(Math.max(start, samples[0].checked)), micro),
-      ui.text(peakLabel, { ...micro, shrink: true, minW: 0, wrap: true }),
-      ui.text(date(end), micro),
-    ]))
+  if (covered < span / 2 || low === high || !runs.some(run => run.length >= 4)) return
+  return { first, last, span, low, high, runs, count: samples.length }
+}
+
+function curve(row, plot, panel) {
+  const { first, last, span, runs } = plot
+  const { width, dates } = panel
+  const length = windowLength(row.label)
+  // Without a known window length, spend the first observed balance evenly.
+  const baseline = row.history[0]
+  const start = length ? row.reset - length : baseline.checked
+  const balance = length ? 100 : baseline.remaining
+  const ideal = t => balance * (row.reset - t) / (row.reset - start)
+  const guide = row.reset > last.checked && start <= first.checked && balance > 0
+  const high = guide ? Math.max(plot.high, ideal(first.checked)) : plot.high
+  const low = guide ? Math.min(plot.low, ideal(last.checked)) : plot.low
+  const height = 58
+  const x = t => 3 + (width - 6) * (t - first.checked) / span
+  const y = n => 4 + (height - 8) * (high - n) / Math.max(2, high - low)
+  const shapes = []
+  if (guide) shapes.push({
+    kind: "line", from: [3, y(ideal(first.checked))], to: [width - 3, y(ideal(last.checked))],
+    color: "icon-weak", width: 1, dash: [4, 4],
+  })
+  for (const run of runs) {
+    const points = run.map(sample => [x(sample.checked), y(sample.remaining)])
+    if (points.length > 1) shapes.push({ kind: "polyline", points, width: 1.6, color: "icon-base", cap: "round" })
+    else if (run[0] !== last) shapes.push({ kind: "circle", center: points[0], radius: 1.5, fill: "icon-base" })
   }
-  if (gap) children.push(ui.text("Chart excludes gaps over 90 min.", { ...micro, wrap: true, w: "full" }))
-  return ui.col({ w: "full", gap: 5 }, children)
+  shapes.push({ kind: "circle", center: [width - 3, y(last.remaining)], radius: 2.5, fill: "icon-base" })
+  const help = "Remaining quota: " + percent(first.remaining) + " to " + percent(last.remaining) +
+    (guide ? ". Dashed: even use from " + (length ? "window start" : "the first check") + " until reset." : "") +
+    (runs.length > 1 ? " Breaks mark gaps over 90 minutes." : "")
+  const date = t => dates.Date(t, span >= day ? "monthDay" : "time")
+  return ui.col({ w: "full", gap: 4 }, [
+    ui.canvas({ key: "history", role: "img", label: help, help, w: "full", h: height, viewBox: [width, height], shapes }),
+    ui.row({ w: "full", align: "center", justify: "between", gap: 4 }, [
+      ui.text(date(first.checked), micro),
+      guide && width >= 205 ? ui.row({ gap: 4, align: "center", help }, [
+        ui.canvas({ w: 16, h: 6, shapes: [{ kind: "line", from: [0, 3], to: [16, 3], color: "icon-weak", width: 1, dash: [4, 3] }] }),
+        ui.text("Even pace", micro),
+      ]) : null,
+      ui.text(date(last.checked), micro),
+    ]),
+  ])
 }
 
 function history(row, panel) {
-  const { dates, width } = panel
+  const { dates, state, changed } = panel
   const samples = row.history
   if (!samples || samples.length < 2) return null
-  const first = samples[0]
-  const last = samples[samples.length - 1]
-  const span = last.checked - first.checked
+  const end = samples[samples.length - 1].checked
+  const full = series(samples)
+  const recent = end - samples[0].checked > day ? series(samples.filter(s => s.checked >= end - day)) : null
+  const showRecent = recent && state.recent === row.label
+  const plot = showRecent ? recent : full
+  const first = plot?.first ?? samples[0]
+  const span = end - first.checked
   if (span <= 0) return null
-  const spent = first.remaining - last.remaining
+  const spent = first.remaining - row.remaining
   const amount = points(Math.abs(spent))
   const change = spent === 0 ? "Unchanged"
     : amount + (amount === "1" ? " pt" : " pts") + (spent > 0 ? " used" : " added")
@@ -188,34 +193,19 @@ function history(row, panel) {
   const duration = span >= day ? Math.floor(span / day) + "d " + Math.floor(span % day / hour) + "h"
     : minutes >= 60 ? Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "")
     : minutes ? minutes + "m" : "<1m"
-  const help = samples.length + " checks · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(last.checked, "monthDayTime")
+  const count = plot?.count ?? samples.length
+  const help = count + " checks · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(end, "monthDayTime")
   const summary = metric("Last " + duration, change, help)
-  if (samples.length < 3) return summary
-  const values = samples.map(sample => sample.remaining)
-  const low = Math.min(...values)
-  const high = Math.max(...values)
-  if (low === high) return summary
-  if (span > 2 * hour || samples.some((sample, i) => i && sample.checked - samples[i - 1].checked > 90 * 60000))
-    return ui.col({ w: "full", gap: 6 }, [summary, consumption(samples, panel, span)])
-
-  // Keep the actual time between checks, including gaps while the client was closed.
-  const height = high - low < 3 ? 26 : 48
-  const spanY = Math.max(5, high - low)
-  const pointsXY = samples.map(sample => [
-    3 + (width - 6) * (sample.checked - first.checked) / span,
-    4 + (height - 8) * (high - sample.remaining) / spanY,
-  ])
-  return ui.col({ w: "full", gap: 6, help }, [
+  if (!plot && !recent) return summary
+  return ui.col({ w: "full", gap: 6 }, [
     summary,
-    ui.canvas({ key: "history", role: "img", label: help + ", " + change, help, w: "full", h: height, viewBox: [width, height], shapes: [
-      { kind: "line", from: [0, height - 1], to: [width, height - 1], width: 1, color: "border-weak" },
-      { kind: "polyline", points: pointsXY, width: 1.5, color: "icon-base", cap: "round" },
-      { kind: "circle", center: pointsXY[pointsXY.length - 1], radius: 2.5, fill: "icon-base" },
-    ] }),
-    ui.row({ w: "full", justify: "between" }, [
-      ui.text(dates.Date(first.checked, "time"), micro),
-      ui.text(dates.Date(last.checked, "time"), micro),
-    ]),
+    recent ? ui.row({ w: "full", align: "center" }, [
+      ui.text("Remaining quota", { ...muted, grow: 1, shrink: true, minW: 0, wrap: true }),
+      ui.row({ ...button, label: showRecent ? "Show full window" : "Show last 24 hours",
+        onPress: () => { state.recent = showRecent ? null : row.label; changed.Fire() },
+      }, [ui.text(showRecent ? "Full window" : "View 24h", muted)]),
+    ]) : null,
+    plot ? curve(row, plot, panel) : null,
   ])
 }
 
@@ -241,21 +231,24 @@ function meter(remaining, timeLeft, width) {
 
 function detail(row, panel) {
   const { checked, dates, width, shared } = panel
-  const { status, estimate, help, timeLeft, budget } = pace(row, checked, dates)
+  const { status, using, help, timeLeft, budget } = pace(row, checked, dates)
   const time = shared ? "" : resetTime(row.reset)
-  const message = estimate && width >= 255 ? "Est. empty " + estimate : status
+  const inline = using && width >= (budget ? 385 : 250)
+  const budgetHelp = "Percentage points available at a steady pace until reset."
   return ui.col({ w: "full", gap: 10, px: 6, pb: 14 }, [
     ui.row({ w: "full", gap: 6, align: "center" }, [
       ui.text(percent(row.remaining), { ...line, weight: "medium", size: 23, lineHeight: 28, tracking: -0.5, tabular: true }),
       ui.text("left", { ...line, color: "text-muted", grow: 1, noWrap: true }),
-      message ? ui.text(message, { ...muted, color: "text-chrome", help, shrink: true, minW: 0, wrap: true, textAlign: "end" }) : null,
+      status ? ui.text(status, { ...muted, color: "text-chrome" }) : null,
+      inline ? ui.text("Using " + using, { ...muted, color: "text-chrome", help, tabular: true }) : null,
+      inline && budget ? ui.text("· Budget " + budget, { ...muted, help: budgetHelp, tabular: true }) : null,
     ]),
     meter(row.remaining, timeLeft, width),
-    estimate && width < 255 ? metric("Est. empty", estimate, help) : null,
+    using && !inline ? metric("Using", using, help) : null,
+    budget && !inline ? metric("Budget", budget, budgetHelp) : null,
     metric(time && time !== "Reset due" ? "Resets in " + time : "Resets",
       row.reset ? dates.Date(row.reset, "monthDayTime") : "Unknown",
       row.reset ? dates.Date(row.reset, "monthDayTimeZone") : undefined),
-    budget ? metric("Budget", budget, "Percentage points available at a steady pace until reset.") : null,
     row.spending ? spending(row.spending, dates) : null,
     row.previousRemaining != null ? metric("Last time at this point", percent(row.previousRemaining) + " left",
       "Remaining quota at about this point in the previous window.") : null,
