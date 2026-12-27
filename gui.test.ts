@@ -289,6 +289,23 @@ test("narrow panes keep reset details and changing providers restores the defaul
   expect(calls).toHaveLength(1)
 })
 
+test("hover highlights only the chevron while the allowance and track stay one button", async () => {
+  const { route, details } = await windowFixture()
+  route("google-ai-plan")
+  for (const action of ["Expand Mistral Vibe", "Collapse Mistral Vibe", "Expand Gemini Ultra"]) {
+    const panel = details()
+    const row = nodes(panel).find(item => item.label?.startsWith(action))
+    expect(row).toMatchObject({ role: "button", focusable: true, hoverGroup: true, w: "full" })
+    expect(row.hover).toBeUndefined()
+    expect(row.press).toBeUndefined()
+    expect(nodes(row).filter(item => item.onPress)).toHaveLength(1)
+    expect(nodes(row).find(item => item.revealOnHover)).toMatchObject({ w: 20, h: 20, fill: "surface-hover" })
+    expect(nodes(row).find(item => item.icon?.startsWith("chevron-")).hoverGroupColor).toBe("icon-strong")
+    if (action.startsWith("Expand")) expect(nodes(row).some(item => item.fill === "surface-3")).toBe(true)
+    press(panel, action)
+  }
+})
+
 test("Mistral shares only exact billing resets and keeps each window selectable", async () => {
   const checked = Date.now()
   const reset = checked + 2 * 86400000
