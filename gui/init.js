@@ -281,35 +281,20 @@ function curve(row, plot, panel, zoom) {
   ])
 }
 
-function changeSummary(row, dates, first, end, count, label) {
-  const span = end - first.checked
-  if (span <= 0) return null
-  const spent = first.remaining - row.remaining
-  const amount = points(Math.abs(spent))
-  const change = spent === 0 ? "Unchanged"
-    : amount + (amount === "1" ? " pt" : " pts") + (spent > 0 ? " used" : " added")
-  const minutes = Math.floor(span / 60000)
-  const duration = span >= day ? Math.floor(span / day) + "d " + Math.floor(span % day / hour) + "h"
-    : minutes >= 60 ? Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "")
-    : minutes ? minutes + "m" : "<1m"
-  const help = count + " checks · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(end, "monthDayTime")
-  return metric(label || "Last " + duration, change, help)
-}
-
-function history(row, panel) {
-  const { dates, state, changed } = panel
-  const samples = row.history
-  if (!samples || samples.length < 2) return null
+function historyPlots(samples) {
+  if (!samples || samples.length < 4) return null
   const end = samples[samples.length - 1].checked
   const full = series(samples)
   const recent = (full?.span ?? end - samples[0].checked) > day
     ? series(samples.filter(s => s.checked >= end - day)) : null
+  return full || recent ? { full, recent } : null
+}
+
+function history(row, panel, { full, recent }) {
+  const { state, changed } = panel
   const canZoom = full && recent
   const showRecent = canZoom && state.recent === row.label
   const plot = showRecent ? recent : full ?? recent
-  const partial = plot && plot.first !== samples[0]
-  const summary = changeSummary(row, dates, samples[0], end, samples.length, partial ? "Since first check" : null)
-  if (!plot) return summary
   const zoom = canZoom ? ui.row({
     ...button, label: showRecent ? "Show full window" : "Show last 24 hours",
     onPress: () => {
@@ -318,11 +303,7 @@ function history(row, panel) {
       changed.Fire()
     },
   }, [ui.text(showRecent ? "Full window" : "View 24h", muted)]) : null
-  return ui.col({ w: "full", gap: 6 }, [
-    showRecent ? null : summary,
-    partial ? changeSummary(row, dates, plot.first, end, plot.count) : null,
-    curve(row, plot, panel, zoom),
-  ])
+  return curve(row, plot, panel, zoom)
 }
 
 function meter(remaining, timeLeft, width) {
@@ -346,10 +327,12 @@ function meter(remaining, timeLeft, width) {
 }
 
 function usageHistory(row, label, panel, rates) {
-  const { state, changed, dates, scope } = panel
+  const { state, changed, scope } = panel
   const { using, budget, help } = rates
-  if (!using && !budget && row.previousRemaining == null && !(row.history?.length > 1)) return null
   const open = state.history?.scope === scope && state.history.label === label
+  const hasMetrics = using || budget || row.previousRemaining != null
+  const plots = open || !hasMetrics ? historyPlots(row.history) : null
+  if (!hasMetrics && !plots) return null
   const header = ui.row({
     ...button, w: "full", gap: 6, px: 0, label: (open ? "Hide" : "Show") + " usage history for " + label,
     onPress: () => { state.history = open ? null : { scope, label }; changed.Fire() },
@@ -364,7 +347,7 @@ function usageHistory(row, label, panel, rates) {
     budget ? metric("Budget", budget, "Percentage points available at a steady pace until reset.") : null,
     row.previousRemaining != null ? metric("Last time at this point", percent(row.previousRemaining) + " left",
       "Remaining quota at about this point in the previous window.") : null,
-    history(row, panel),
+    plots ? history(row, panel, plots) : null,
   ])
 }
 
