@@ -4,6 +4,11 @@ ChatGPT, Gemini Ultra and Mistral quotas in [OpenCode](https://opencode.ai/) v2 
 
 Click `///` next to the context counter for reset times and usage history. The bar shows remaining quota and the triangle marks remaining time.
 
+<p align="center">
+  <img src="docs/history.png" width="360" alt="Dark mode preview with sample ChatGPT weekly quota and usage history">
+  <img src="docs/activity.png" width="360" alt="Light mode preview with sample Mistral spending and activity by model">
+</p>
+
 ## Install
 
 On the OpenCode server:
