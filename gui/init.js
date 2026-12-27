@@ -108,26 +108,42 @@ function pace(row, checked, dates) {
 }
 
 const maxGap = 90 * 60000
+const minSpan = 45 * 60000
 
-// Leave missing intervals blank. Don't draw a graph dominated by idle time.
+// Keep the full range when possible. Otherwise start at the earliest
+// reliable run that leaves at least half the displayed time covered.
 function series(samples) {
   if (samples.length < 4) return
-  const first = samples[0], last = samples[samples.length - 1]
-  const span = last.checked - first.checked
-  if (span < 45 * 60000) return
-  let covered = 0, low = first.remaining, high = first.remaining
-  const runs = [[first]]
+  const last = samples[samples.length - 1]
+  if (last.checked - samples[0].checked < minSpan) return
+  let covered = 0
+  const runs = [[samples[0]]]
   for (let i = 1; i < samples.length; i++) {
     const sample = samples[i]
     const gap = sample.checked - samples[i - 1].checked
     if (gap > maxGap) runs.push([])
     else covered += gap
     runs[runs.length - 1].push(sample)
-    low = Math.min(low, sample.remaining)
-    high = Math.max(high, sample.remaining)
   }
-  if (covered < span / 2 || low === high || !runs.some(run => run.length >= 4)) return
-  return { first, last, span, low, high, runs, count: samples.length }
+  if (!runs.some(run => run.length >= 4)) return
+  let start = 0, skipped = 0
+  for (const run of runs) {
+    const duration = run[run.length - 1].checked - run[0].checked
+    const span = last.checked - run[0].checked
+    if (covered >= span / 2 && (start === 0 || (run.length >= 4 && duration >= minSpan))) break
+    covered -= duration
+    skipped += run.length
+    start++
+  }
+  if (start === runs.length) return
+  const first = samples[skipped]
+  let low = first.remaining, high = first.remaining
+  for (let i = skipped + 1; i < samples.length; i++) {
+    low = Math.min(low, samples[i].remaining)
+    high = Math.max(high, samples[i].remaining)
+  }
+  if (low === high) return
+  return { first, last, span: last.checked - first.checked, low, high, runs: runs.slice(start), count: samples.length - skipped }
 }
 
 function curve(row, plot, panel) {
@@ -173,16 +189,7 @@ function curve(row, plot, panel) {
   ])
 }
 
-function history(row, panel) {
-  const { dates, state, changed } = panel
-  const samples = row.history
-  if (!samples || samples.length < 2) return null
-  const end = samples[samples.length - 1].checked
-  const full = series(samples)
-  const recent = end - samples[0].checked > day ? series(samples.filter(s => s.checked >= end - day)) : null
-  const showRecent = recent && state.recent === row.label
-  const plot = showRecent ? recent : full
-  const first = plot?.first ?? samples[0]
+function changeSummary(row, dates, first, end, count) {
   const span = end - first.checked
   if (span <= 0) return null
   const spent = first.remaining - row.remaining
@@ -193,12 +200,25 @@ function history(row, panel) {
   const duration = span >= day ? Math.floor(span / day) + "d " + Math.floor(span % day / hour) + "h"
     : minutes >= 60 ? Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "")
     : minutes ? minutes + "m" : "<1m"
-  const count = plot?.count ?? samples.length
   const help = count + " checks · " + dates.Date(first.checked, "monthDayTime") + " – " + dates.Date(end, "monthDayTime")
-  const summary = metric("Last " + duration, change, help)
+  return metric("Last " + duration, change, help)
+}
+
+function history(row, panel) {
+  const { dates, state, changed } = panel
+  const samples = row.history
+  if (!samples || samples.length < 2) return null
+  const end = samples[samples.length - 1].checked
+  const summary = changeSummary(row, dates, samples[0], end, samples.length)
+  const full = series(samples)
+  const recent = (full?.span ?? end - samples[0].checked) > day
+    ? series(samples.filter(s => s.checked >= end - day)) : null
+  const showRecent = recent && state.recent === row.label
+  const plot = showRecent ? recent : full
   if (!plot && !recent) return summary
   return ui.col({ w: "full", gap: 6 }, [
-    summary,
+    showRecent ? null : summary,
+    plot && plot.first !== samples[0] ? changeSummary(row, dates, plot.first, end, plot.count) : null,
     recent ? ui.row({ w: "full", align: "center" }, [
       ui.text("Remaining quota", { ...muted, grow: 1, shrink: true, minW: 0, wrap: true }),
       ui.row({ ...button, label: showRecent ? "Show full window" : "Show last 24 hours",

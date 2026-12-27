@@ -598,6 +598,56 @@ test("an overnight gap keeps the net change and rates without a misleading chart
   expect(nodes(details()).some(n => n.key === "history")).toBe(false)
 })
 
+test("an isolated overnight check doesn't hide the morning curve or the full change", async () => {
+  const checked = Date.now()
+  const history = [[600, 90], [90, 80], [75, 79], [60, 79], [45, 79], [30, 78], [15, 78], [5, 78], [0, 76]]
+    .map(([minutes, remaining]) => ({ checked: checked - minutes * 60000, remaining }))
+  const { route, details } = await windowFixture([{
+    label: "ChatGPT weekly", remaining: 76, reset: checked + 6 * 86400000, history, previousRemaining: 82,
+  }], checked)
+  route("openai")
+  for (const width of [224, 440]) {
+    const panel = details("chat", width)
+    const plot = nodes(panel).find(n => n.key === "history")
+    expect(plot?.help).toContain("80% to 76%")
+    expect(plot.shapes.find(shape => shape.kind === "polyline").points).toHaveLength(8)
+    expect(texts(panel)).toContain("Last 10h")
+    expect(texts(panel)).toContain("14 pts used")
+    expect(texts(panel)).toContain("Last 1h 30m")
+    expect(texts(panel)).toContain("4 pts used")
+    expect(texts(panel)).toContain("82% left")
+    expect(texts(panel)).not.toContain("View 24h")
+  }
+})
+
+test("a gap alone cannot make a short or flat run chartable", async () => {
+  const checked = Date.now()
+  for (const [minutes, balance] of [[44, 80], [45, 70], [45, 80]]) {
+    const history = [[600, 99], [minutes, balance], [30, 70], [15, 70], [0, 70]]
+      .map(([offset, remaining]) => ({ checked: checked - offset * 60000, remaining }))
+    const { route, details } = await windowFixture([{
+      label: "ChatGPT weekly", remaining: 70, reset: checked + 86400000, history,
+    }], checked)
+    route("openai")
+    expect(nodes(details()).some(n => n.key === "history")).toBe(minutes >= 45 && balance !== 70)
+  }
+})
+
+test("after a sparse start, retain both covered runs and leave the gap blank", async () => {
+  const checked = Date.now()
+  const history = [48, 8, 7, 6, 5, 3, 2, 1, 0]
+    .map(hours => ({ checked: checked - hours * 3600000, remaining: 40 + hours }))
+  const { route, details } = await windowFixture([{
+    label: "ChatGPT weekly", remaining: 40, reset: checked + 3 * 86400000, history,
+  }], checked)
+  route("openai")
+  const plot = nodes(details()).find(n => n.key === "history")
+  expect(plot.help).toContain("48% to 40%")
+  expect(plot.shapes.filter(shape => shape.kind === "polyline").map(line => line.points.length)).toEqual([4, 4])
+  expect(texts(details())).toContain("48 pts used")
+  expect(texts(details())).toContain("8 pts used")
+})
+
 test("well covered history breaks at gaps, with a dashed even-use line on the same scale", async () => {
   const checked = Date.now()
   const hour = 3600000
@@ -629,12 +679,9 @@ test("sparse older history keeps the full change available when the last day has
   }], checked)
   route("openai")
   expect(texts(details())).toContain("35 pts used")
-  expect(nodes(details()).some(n => n.key === "history")).toBe(false)
-  press(details(), "Show last 24 hours")
+  expect(texts(details())).not.toContain("View 24h")
   expect(texts(details())).toContain("5 pts used")
   expect(nodes(details()).some(n => n.key === "history")).toBe(true)
-  press(details(), "Show full window")
-  expect(texts(details())).toContain("35 pts used")
 })
 
 test("a full month and a recent view use the same monthly baseline", async () => {
