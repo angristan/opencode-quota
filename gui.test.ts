@@ -146,7 +146,7 @@ test("switching conversations refocuses cached quotas and uses the lowest window
   route("openai", "mistral")
   expect(badge().label).toBe("ChatGPT weekly · 31% left")
   expect(texts(details())).toContain("1h 0m")
-  expect(texts(details())).toContain("Resets in 1d 0h")
+  expect(texts(details())).toContain("1d 0h")
   expect(texts(details()).indexOf("Weekly")).toBeLessThan(texts(details()).indexOf("5h"))
   route("google-ai-plan")
   expect(badge().label).toBe("Gemini Ultra · <1% left")
@@ -166,11 +166,13 @@ test("the summary explains the gap to even pace and keeps history collapsed unti
   const narrow = () => details("chat", 224)
   for (const panel of [narrow(), details()]) {
     expect(texts(panel)).toContain("91%")
-    expect(texts(panel)).toContain("You’ve used 2.2 points more than expected.")
+    expect(texts(panel)).toContain("2.2 pts over pace")
     expect(texts(panel)).toContain("Usage history")
     expect(texts(panel)).toContain("OpenCode activity")
-    expect(texts(panel).some(t => t.startsWith("Resets in "))).toBe(true)
-    expect(texts(panel).join(" ")).not.toMatch(/Using|Budget|83% left|pts used|Target remaining/)
+    expect(texts(panel)).toContain("Target 93.2%")
+    expect(texts(panel).some(t => t.includes("6d 12h"))).toBe(true)
+    expect(texts(panel).join(" ")).not.toMatch(/Using|Budget|83% left|pts used/)
+    expect(texts(panel)).not.toContain("Actual remaining")
     expect(nodes(panel).some(n => n.key === "history")).toBe(false)
   }
   press(narrow(), "Show usage history")
@@ -192,20 +194,22 @@ test("the summary explains the gap to even pace and keeps history collapsed unti
 test("pace text handles either direction, rounding, and a missing baseline", async () => {
   const checked = Date.now()
   const hour = 3600000
-  for (const [remaining, message] of [
-    [51, "You’ve used 1 point less than expected."],
-    [50.04, "On pace"],
-    [49, "You’ve used 1 point more than expected."],
+  for (const [remaining, message, color] of [
+    [51, "1 pt under pace", "status-success"],
+    [50.04, "On pace", "icon-weak"],
+    [49, "1 pt over pace", "status-warning"],
   ] as const) {
     const { route, details } = await windowFixture([{
       label: "ChatGPT 5h", remaining, reset: checked + 2.5 * hour,
     }], checked)
     route("openai")
     expect(texts(details())).toContain(message)
+    expect(nodes(details()).find(node => node.label?.startsWith("Collapse ChatGPT")).label).toContain(message)
+    expect(nodes(details()).some(node => node.fill === color && node.w === 6)).toBe(true)
   }
   const { route, details } = await windowFixture([{ label: "ChatGPT weekly", remaining: 51 }], checked)
   route("openai")
-  expect(texts(details()).join(" ")).not.toMatch(/expected|On pace|Usage history/)
+  expect(texts(details()).join(" ")).not.toMatch(/over pace|under pace|On pace|Usage history/)
 })
 
 test("pacing uses the check time and only known, unexpired windows", async () => {
@@ -237,7 +241,7 @@ test("pacing uses the check time and only known, unexpired windows", async () =>
   expect(texts(details()).filter(text => text === "20 pts/hour")).toHaveLength(2)
   expect(texts(details())).not.toContain("5.7 pts/day")
   press(details(), "Expand Mistral Vibe 5h")
-  expect(texts(details()).join(" ")).not.toMatch(/expected|On pace|Usage history/)
+  expect(texts(details()).join(" ")).not.toMatch(/over pace|under pace|On pace|Usage history/)
   press(details(), "Collapse Mistral Vibe 5h")
   expect(nodes(details()).some(item => item.key === "remaining")).toBe(false)
 })
@@ -318,17 +322,52 @@ test("the header, chart and Quota tab use the neutral theme", async () => {
     { checked: checked - 1800000, remaining: 12 },
     { checked, remaining: 9 },
   ]
-  const { route, badge, details } = await windowFixture([
+  const { route, badge, tab, details } = await windowFixture([
     { label: "ChatGPT weekly", remaining: 9, reset: checked + 86400000, history },
   ], checked)
   route("openai")
   press(details(), "Show usage history")
-  const views = JSON.stringify([badge(), details()])
+  const chart = nodes(details()).find(item => item.key === "history")
+  const views = JSON.stringify([badge(), tab(), chart])
+  expect(nodes(details()).some(item => item.fill === "status-warning")).toBe(true)
   expect(views).not.toContain('"cursor":')
-  expect(views).not.toMatch(/status-danger|status-warning|accent|text-interactive|window-analytics/)
-  expect(nodes(details()).find(item => item.key === "history").shapes.find(s => s.kind === "polyline").color).toBe("icon-base")
+  expect(views).not.toMatch(/status-danger|status-warning|status-success|accent|text-interactive|window-analytics/)
+  expect(chart.shapes.find(s => s.kind === "polyline").color).toBe("icon-base")
   const icon = await Bun.file(import.meta.dir + "/gui/icons/quota-slashes.svg").text()
   expect(icon).toContain('stroke="currentColor"')
+})
+
+test("provider sections share a comparison scale and keep resets readable on narrow panels", async () => {
+  const checked = Date.now()
+  const { route, details } = await windowFixture([
+    { label: "ChatGPT 5h", remaining: 100, reset: checked + 3600000 },
+    { label: "ChatGPT weekly", remaining: 50, reset: checked + 86400000 },
+  ], checked)
+  route("openai")
+  for (const width of [224, 320, 440]) {
+    const panel = details("chat", width)
+    const rows = nodes(panel).filter(item => /^(Expand|Collapse) /.test(item.label))
+    const bars = rows.map(row => nodes(row).find(item => item.fill === "surface-3"))
+    expect(texts(panel).filter(text => text === "ChatGPT")).toHaveLength(1)
+    expect(rows.map(row => texts(row).find(text => text.endsWith("%")))).toEqual(["50%", "100%", "<1%", "0%", "72%"])
+    expect(bars.every(bar => bar.w === bars[0].w)).toBe(true)
+    expect(bars[0].children[0].w).toBe(Math.round(bars[0].w / 2))
+    expect(bars[1].children[0].w).toBe(bars[1].w)
+    expect(bars[2].children[0].w).toBeGreaterThan(0)
+    expect(bars[3].children).toHaveLength(0)
+    expect(texts(rows[0])).toContain(width === 224 ? "Resets in 1d 0h" : "1d 0h")
+    expect(texts(panel).filter(text => text === "Resets in 2d 0h")).toHaveLength(1)
+    expect(nodes(panel).filter(item => item.key === "remaining")).toHaveLength(1)
+  }
+})
+
+test("narrow shared budgets label the remaining balance and show one countdown", async () => {
+  const { route, details } = await windowFixture()
+  route("mistral")
+  const group = nodes(details("chat", 224)).find(n => n.key === "provider-Mistral")
+  expect(texts(group.children[0])).toContain("Left")
+  expect(texts(group).filter(s => s === "Resets in 2d 0h")).toHaveLength(1)
+  expect(texts(group)).toContain("72%")
 })
 
 test("narrow panes keep reset details and changing providers restores the default row", async () => {
@@ -353,12 +392,12 @@ test("compact hover covers the allowance and track without changing the spacing 
     const panel = details()
     const row = nodes(panel).find(item => item.label?.startsWith(action))
     expect(row).toMatchObject({
-      role: "button", focusable: true, w: "full", py: 6, my: 6,
+      role: "button", focusable: true, w: "full", py: 7, px: 10, radius: 6, hoverTransition: 0.14,
       hover: "surface-hover", press: "surface-press",
     })
     expect(nodes(row).filter(item => item.onPress)).toHaveLength(1)
     expect(nodes(row).some(item => item.revealOnHover)).toBe(false)
-    if (action.startsWith("Expand")) expect(nodes(row).some(item => item.fill === "surface-3")).toBe(true)
+    expect(nodes(row).some(item => item.fill === "surface-3")).toBe(true)
     press(panel, action)
   }
 })
@@ -372,8 +411,8 @@ test("Mistral shares only exact billing resets and keeps each window selectable"
   const { route, details, tick, finish, replace } = await windowFixture([], checked, [vibe, api, short])
   route("mistral")
   const group = () => nodes(details()).find(item => item.key === "mistral-budgets")
-  expect(texts(group())).toEqual(["Mistral", "Resets in 2d 0h", "Vibe", "95%", "API", "80%"])
-  expect(texts(details())).toContain("Resets in 1h 0m")
+  expect(texts(group())).toEqual(["Billing", "Resets in 2d 0h", "Vibe", "95%", "API", "80%"])
+  expect(texts(details())).toContain("1h 0m")
   press(details(), "Expand Mistral API")
   press(details(), "Show usage history")
   expect(texts(group())).toContain("40 pts/day")
@@ -434,7 +473,14 @@ test("monthly averages start after six hours, without an exhaustion prediction",
       { label: "Mistral Vibe", remaining: 60, reset: checked + 72 * hour, history },
     ])
     route("mistral")
-    expect(texts(details()).includes("You’ve used 13.8 points more than expected.")).toBe(hours === 6)
+    expect(texts(details()).includes("13.8 pts over pace")).toBe(hours === 6)
+    const meter = nodes(details()).find(node => node.key === "remaining")
+    if (hours === 6) {
+      expect(meter.help).toContain("73.8% target remaining based on the first check")
+      expect(meter.shapes.at(-1).from[0]).toBeCloseTo(3 + (meter.viewBox[0] - 6) * 0.8 * 72 / 78)
+    } else {
+      expect(meter.shapes.every(shape => shape.cap === "round")).toBe(true)
+    }
     press(details(), "Show usage history")
     const panel = JSON.stringify(details())
     expect(texts(details())).toContain("20 pts/day")
@@ -461,7 +507,7 @@ test("a new window shows the budget before there is enough time for a useful rat
   press(details(), "Expand ChatGPT weekly")
   press(details(), "Show usage history")
   expect(texts(details())).toContain("4.6 pts/day")
-  expect(JSON.stringify(details())).toContain("28% of time left")
+  expect(JSON.stringify(details())).toContain("28.6% of time left")
   expect(panel).not.toContain("Est. empty")
   expect(nodes(details()).some(item => item.key === "history")).toBe(false)
 })
@@ -484,9 +530,11 @@ test("the meter compares remaining quota to time left and history uses elapsed t
   const meter = nodes(panel).find(item => item.key === "remaining")
   expect(texts(panel)).not.toContain("50% of week left")
   expect(meter.help).toContain("50% of time left")
-  const strokes = meter.shapes.filter(shape => shape.kind === "line")
+  const strokes = meter.shapes.filter(shape => shape.cap === "round")
   expect(strokes.filter(shape => shape.color === "icon-base")).toHaveLength(Math.round(strokes.length / 4))
-  expect(meter.shapes.at(-1).points[1][0]).toBeCloseTo(meter.viewBox[0] / 2)
+  const tick = meter.shapes.at(-1)
+  expect(tick.from[0]).toBeCloseTo(meter.viewBox[0] / 2)
+  expect(tick.to[0]).toEqual(tick.from[0])
   const chart = nodes(panel).find(item => item.key === "history")
   expect(texts(panel).filter(text => text.startsWith("time:"))).toEqual([`time:${checked - 2 * hour}`, `time:${checked}`])
   const [a, b, , c] = chart.shapes.find(s => s.kind === "polyline").points
@@ -515,9 +563,10 @@ test("history labels both lines, aligns the scale and snaps to actual samples", 
     expect(line.points[0][1]).toBeCloseTo(grid[1].from[1])
     expect(line.points.at(-1)[1]).toBeCloseTo(grid[4].from[1])
     expect(texts(view()).join(" ")).toContain("Actual remaining 91% Target remaining 93.2%")
-    chart().onPointerMove({ nx: 0.34 })
+    chart().onPointerDown({ nx: 0.34 })
     expect(texts(view()).join(" ")).toContain("Actual remaining 92% Target remaining 94%")
     expect(texts(view())).toContain(`monthDayTime:${history[2].checked}`)
+    expect(texts(view()).includes(`time:${checked}`)).toBe(width === 550)
     expect(chart().shapes.at(-1).center).toEqual(line.points[2])
     chart().onPointerMove({ nx: 1 })
     expect(texts(view())).toContain(`monthDayTime:${checked}`)
@@ -582,7 +631,7 @@ test("a tiny allowance stays visible and a flat history needs no graph", async (
   const panel = details("chat", 240)
   const meter = nodes(panel).find(item => item.key === "remaining")
   expect(meter.shapes.filter(shape => shape.color === "icon-base")).toHaveLength(1)
-  expect(meter.shapes.some(shape => shape.kind === "polygon")).toBe(false)
+  expect(meter.shapes.every(shape => shape.cap === "round")).toBe(true)
   expect(texts(panel)).toContain("<1%")
   expect(texts(panel)).not.toContain("Unchanged")
   expect(texts(panel)).toContain("Budget")
@@ -637,10 +686,13 @@ test("a spent weekly quota keeps its time marker and tooltip", async () => {
   route("openai")
   expect(nodes(details()).find(item => item.key === "remaining").help).toContain("50% of time left")
   expect(texts(details())).toContain("Limit reached")
-  expect(texts(details()).join(" ")).not.toMatch(/expected|On pace/)
+  expect(texts(details()).join(" ")).not.toMatch(/over pace|under pace|On pace/)
   expect(texts(details())).not.toContain("Usage history")
   expect(texts(details())).not.toContain("Budget")
-  expect(nodes(details()).find(item => item.key === "remaining").shapes.at(-1).kind).toBe("polygon")
+  expect(nodes(details()).find(item => item.key === "remaining").shapes.at(-1)).toMatchObject({
+    kind: "line", color: "text-chrome",
+  })
+  expect(nodes(details()).find(item => item.text === "0%").color).toBe("status-danger")
 })
 
 test("a known weekly window supports a rate from the first check", async () => {
@@ -835,6 +887,7 @@ test("well covered history breaks at gaps, with a dashed even-use line on the sa
   expect(texts(details())).toContain("Target remaining")
   plot.onPointerMove({ nx: 0.5 })
   expect(texts(details())).toContain("No reading")
+  expect(texts(details()).join(" ")).toContain("Actual remaining — Target remaining —")
   plot.onHover({ entered: false })
   expect(texts(details())).not.toContain("No reading")
 })

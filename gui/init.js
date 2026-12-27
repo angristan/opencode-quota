@@ -7,8 +7,11 @@ const muted = { size: 12, weight: "regular", lineHeight: 16, tracking: -0.02, co
 const micro = { size: 11, weight: "regular", lineHeight: 14, tracking: 0.02, color: "text-muted" }
 const button = {
   role: "button", focusable: true, align: "center",
-  hover: "surface-hover", press: "surface-press", radius: 5, h: 26, px: 6,
+  hover: "surface-hover", press: "surface-press", hoverTransition: 0.14, radius: 6, h: 26, px: 6,
 }
+
+const divider = { w: "full", h: 0.5, fill: "border-weak", shrink: false }
+const frame = { w: "full", radius: 6, border: "border-weak", borderWidth: 0.5, fill: "bg-base" }
 
 function percent(n) {
   if (n > 0 && n < 1) return "<1%"
@@ -87,11 +90,11 @@ function track(remaining) {
 }
 
 function pace(row, checked, dates) {
-  if (row.reset && row.reset <= Date.now()) return { status: "Reset due" }
+  if (row.reset && row.reset <= Date.now()) return {}
   const left = checked && row.reset ? row.reset - checked : 0
   const length = windowLength(row.label)
   const timeLeft = length && left > 0 && left <= length ? left / length * 100 : null
-  if (row.remaining === 0) return { status: "Limit reached", timeLeft }
+  if (row.remaining === 0) return { status: "Limit reached", color: "status-danger", target: timeLeft }
   if (left <= 0 || (length && left > length)) return {}
 
   const unit = left >= day ? day : hour
@@ -101,15 +104,16 @@ function pace(row, checked, dates) {
   const elapsed = length ? length - left : first ? checked - first.checked : 0
   const used = length ? 100 - row.remaining : first ? first.remaining - row.remaining : 0
   const minimum = length === 5 * hour ? hour / 2 : 6 * hour
-  if (elapsed < minimum || used < 0) return { timeLeft, budget }
+  if (elapsed < minimum || used < 0) return { target: timeLeft, budget }
   const start = length ? row.reset - length : first.checked
   // Compare against the same straight line as the history chart.
   const expected = length ? timeLeft : first.remaining * left / (row.reset - start)
   const delta = expected - row.remaining
   const amount = Math.round(Math.abs(delta) * 10) / 10
-  const summary = amount === 0 ? "On pace" : "You’ve used " + amount + (amount === 1 ? " point" : " points") +
-    (delta > 0 ? " more" : " less") + " than expected."
-  return { timeLeft, budget, summary, using: rate(used / elapsed),
+  const status = amount === 0 ? "On pace" : amount + (amount === 1 ? " pt" : " pts") +
+    (delta > 0 ? " over pace" : " under pace")
+  const color = amount === 0 ? "icon-weak" : delta > 0 ? "status-warning" : "status-success"
+  return { target: expected, budget, status, color, using: rate(used / elapsed),
     help: "Average use since " + dates.Date(start, "monthDayTime") + (length ? " (window start)." : " (first check).") }
 }
 
@@ -174,7 +178,7 @@ function legend(label, value, dashed) {
       color: dashed ? "icon-weak" : "icon-base", dash: dashed ? [5, 3] : undefined,
     }] }),
     ui.text(label, micro),
-    ui.text(value, { ...micro, color: "text-chrome", tabular: true }),
+    ui.text(value, { ...micro, color: "text-chrome", tabular: true, w: 38, noWrap: true }),
   ])
 }
 
@@ -211,11 +215,11 @@ function curve(row, plot, panel, zoom) {
   const low = guide ? Math.min(plot.low, ideal(last.checked)) : plot.low
   const ticks = scale(low, high)
   const top = ticks[0], bottom = ticks[ticks.length - 1]
-  const height = 114, chartWidth = width - 40
+  const height = 104, inner = width - 16, chartWidth = inner - 40
   const x = t => 3 + (chartWidth - 6) * (t - first.checked) / span
   const y = n => 7 + (height - 14) * (top - n) / (top - bottom)
   const shapes = ticks.map(n => ({
-    kind: "line", from: [0, y(n)], to: [chartWidth, y(n)], color: "border-weak", width: 1,
+    kind: "line", from: [0, y(n)], to: [chartWidth, y(n)], color: "border-weak", width: 0.5,
   }))
   if (guide) shapes.push({
     kind: "line", from: [3, y(ideal(first.checked))], to: [chartWidth - 3, y(ideal(last.checked))],
@@ -247,37 +251,40 @@ function curve(row, plot, panel, zoom) {
   if (selected) shapes.push({
     kind: "line", from: [cx, 7], to: [cx, height - 7], color: "icon-weak", width: 1,
   })
-  if (!gap) shapes.push({ kind: "circle", center: [cx, y(point.remaining)], radius: 3, fill: "icon-base" })
+  if (selected) shapes.push({ kind: "circle", center: [cx, y(point.remaining)], radius: 4, fill: "bg-base" })
+  if (!gap) shapes.push({ kind: "circle", center: [cx, y(point.remaining)], radius: selected ? 3 : 2.5, fill: "icon-base" })
   const help = "Actual remaining: " + percent(first.remaining) + " to " + percent(last.remaining) +
     (guide ? ". Dashed: target remaining if you spread usage evenly from " + (length ? "window start" : "the first check") + " until reset." : "") +
     (runs.length > 1 ? " Breaks mark gaps over 90 minutes." : "")
   const date = t => dates.Date(t, span >= day ? "monthDay" : "time")
   const value = n => gap ? "—" : points(n) + "%"
-  // Reserve room for both percentages and the wider “Full window” button.
-  const stacked = width < (zoom ? 400 : 320)
-  const legendRow = (stacked ? ui.col : ui.row)({ gap: stacked ? 3 : 14, minW: 0, help }, [
-    legend("Actual remaining", value(point.remaining), false),
-    guide ? legend("Target remaining", value(ideal(point.checked)), true) : null,
-  ])
-  return ui.col({ w: "full", gap: 5 }, [
+  const stack = guide && inner < (zoom ? 428 : 338)
+  const inlineZoom = inner >= 248
+  const focus = gap ? "No reading" : selected ? dates.Date(selected.checked, "monthDayTime") : null
+  const showEnds = !focus || chartWidth >= 260
+  return ui.col({ ...frame, px: 8, py: 6, gap: 4 }, [
     ui.row({ w: "full", align: "center", justify: "between", gap: 4 }, [
-      legendRow, width >= 300 ? zoom : null,
+      (stack ? ui.col : ui.row)({ gap: stack ? 2 : 12, help }, [
+        legend("Actual remaining", value(point.remaining), false),
+        guide ? legend("Target remaining", value(ideal(point.checked)), true) : null,
+      ]),
+      inlineZoom ? zoom : null,
     ]),
     ui.row({ w: "full", gap: 6 }, [
       ui.col({ key: "quota-axis", w: 34, h: height, align: "end", justify: "between", shrink: false },
         ticks.map(n => ui.text(n + "%", { ...micro, tabular: true, noWrap: true }))),
       ui.canvas({
         key: "history", role: "img", label: help, grow: 1, minW: 0, h: height, viewBox: [chartWidth, height], shapes,
-        onPointerMove: inspect, onHover: event => { if (!event.entered) inspect(event) },
+        onPointerMove: inspect, onPointerDown: inspect, onHover: event => { if (!event.entered) inspect(event) },
       }),
     ]),
-    selected || gap ? ui.row({ w: "full", justify: "center" }, [
-      ui.text(gap ? "No reading" : dates.Date(selected.checked, "monthDayTime"), { ...micro, tabular: true, color: "text-chrome" }),
-    ]) : ui.row({ w: "full", pl: width >= 190 ? 40 : 0, align: "center", justify: "between", gap: 4 }, [
-      ui.text(date(first.checked), micro),
-      ui.text(date(last.checked), micro),
+    ui.row({ w: "full", pl: showEnds && chartWidth >= 110 ? 40 : 0, align: "center",
+      justify: showEnds ? "between" : "center", gap: 4 }, [
+      showEnds ? ui.text(date(first.checked), { ...micro, tabular: true }) : null,
+      focus ? ui.text(focus, { ...micro, tabular: true, color: "text-chrome" }) : null,
+      showEnds ? ui.text(date(last.checked), { ...micro, tabular: true }) : null,
     ]),
-    width < 300 ? zoom : null,
+    !inlineZoom ? zoom : null,
   ])
 }
 
@@ -296,17 +303,17 @@ function history(row, panel, { full, recent }) {
   const showRecent = canZoom && state.recent === row.label
   const plot = showRecent ? recent : full ?? recent
   const zoom = canZoom ? ui.row({
-    ...button, label: showRecent ? "Show full window" : "Show last 24 hours",
+    ...button, h: 22, label: showRecent ? "Show full window" : "Show last 24 hours",
     onPress: () => {
       state.history.nx = undefined
       state.recent = showRecent ? null : row.label
       changed.Fire()
     },
-  }, [ui.text(showRecent ? "Full window" : "View 24h", muted)]) : null
+  }, [ui.text(showRecent ? "Full window" : "View 24h", micro)]) : null
   return curve(row, plot, panel, zoom)
 }
 
-function meter(remaining, timeLeft, width) {
+function meter(remaining, target, width, knownWindow) {
   const count = Math.min(100, Math.floor((width - 6) / 5))
   const step = (width - 6) / count
   const filled = remaining === 0 ? 0 : remaining === 100 ? count
@@ -315,15 +322,17 @@ function meter(remaining, timeLeft, width) {
   for (let i = 0; i < count; i++) {
     const x = 1 + (i + 0.5) * step
     const fill = i < filled
-    shapes.push({ kind: "line", from: [x, 21], to: [x + 4, 5], width: 2, cap: "round",
+    shapes.push({ kind: "line", from: [x, 13], to: [x + 3, 2], width: 1.8, cap: "round",
       color: fill ? "icon-base" : "surface-3" })
   }
-  if (timeLeft != null) {
-    const x = 3 + (width - 6) * timeLeft / 100
-    shapes.push({ kind: "polygon", points: [[x - 3, 29], [x, 25], [x + 3, 29]], fill: "icon-base" })
+  let help = percent(remaining) + " remaining"
+  if (target != null) {
+    const x = 3 + (width - 6) * target / 100
+    shapes.push({ kind: "line", from: [x, 0], to: [x, 15], color: "surface-1", width: 4 })
+    shapes.push({ kind: "line", from: [x, 0], to: [x, 17], color: "text-chrome", width: 1.5 })
+    help += " · Tick: " + points(target) + (knownWindow ? "% of time left at the last check" : "% target remaining based on the first check")
   }
-  const help = timeLeft == null ? "Remaining quota" : "Triangle: " + percent(timeLeft) + " of time left at the last check"
-  return ui.canvas({ key: "remaining", role: "img", label: help, help, w: "full", h: 30, viewBox: [width, 30], shapes })
+  return ui.canvas({ key: "remaining", role: "img", label: help, help, w: "full", h: 18, viewBox: [width, 18], shapes })
 }
 
 function usageHistory(row, label, panel, rates) {
@@ -337,11 +346,11 @@ function usageHistory(row, label, panel, rates) {
     ...button, w: "full", gap: 6, px: 0, label: (open ? "Hide" : "Show") + " usage history for " + label,
     onPress: () => { state.history = open ? null : { scope, label }; changed.Fire() },
   }, [
-    ui.text("Usage history", { ...line, weight: "medium", grow: 1, shrink: true, minW: 0 }),
+    ui.text("Usage history", { ...muted, weight: "medium", color: "text-chrome", grow: 1, shrink: true, minW: 0 }),
     ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
   ])
   if (!open) return header
-  return ui.col({ key: "usage-history", w: "full", gap: 8 }, [
+  return ui.col({ key: "usage-history", w: "full", gap: 5, pb: 4 }, [
     header,
     using ? metric("Using", using, help) : null,
     budget ? metric("Budget", budget, "Percentage points available at a steady pace until reset.") : null,
@@ -349,28 +358,27 @@ function usageHistory(row, label, panel, rates) {
   ])
 }
 
-function detail(row, label, panel) {
-  const { checked, dates, width, shared } = panel
-  const rates = pace(row, checked, dates)
-  const { status, summary, timeLeft } = rates
-  const time = shared ? "" : resetTime(row.reset)
-  return ui.col({ w: "full", gap: 10, px: 6, pb: 14 }, [
-    ui.row({ w: "full", gap: 6, align: "center" }, [
-      ui.text(percent(row.remaining), { ...line, weight: "medium", size: 23, lineHeight: 28, tracking: -0.5, tabular: true }),
-      ui.text("left", { ...line, color: "text-muted", grow: 1, noWrap: true }),
-      status ? ui.text(status, { ...muted, color: "text-chrome" }) : null,
-    ]),
-    meter(row.remaining, timeLeft, width),
-    summary ? ui.text(summary, { ...muted, w: "full", wrap: true,
-      help: "Compared with spending the allowance evenly from " +
-        (timeLeft == null ? "the first check" : "the start of the window") + " until reset.",
-    }) : null,
-    metric(time && time !== "Reset due" ? "Resets in " + time : "Resets",
-      row.reset ? dates.Date(row.reset, "monthDayTime") : "Unknown",
+function detail(row, label, panel, rates) {
+  const { dates, width } = panel
+  const { status, color, target } = rates
+  const knownWindow = windowLength(row.label) != null
+  const help = target == null ? undefined : "Target remaining if you spread usage evenly from " +
+    (knownWindow ? "the start of the window" : "the first check") + " until reset."
+  const usage = usageHistory(row, label, panel, rates)
+  return ui.col({ w: "full", px: 10, pb: 5, gap: 4 }, [
+    meter(row.remaining, target, width, knownWindow),
+    status || target != null ? ui.row({ w: "full", align: "center", gap: 5, pb: 2, help }, [
+      color ? ui.box({ w: 6, h: 6, radius: 3, fill: color, shrink: false }) : null,
+      ui.text(status || "Time left", { ...muted, color: "text-chrome", tabular: true, grow: 1, shrink: true, minW: 0, wrap: true }),
+      target != null ? ui.text((status ? "Target " : "") + points(target) + "%", { ...micro, tabular: true, noWrap: true }) : null,
+    ]) : null,
+    metric("Resets", row.reset ? dates.Date(row.reset, "monthDayTime") : "Unknown",
       row.reset ? dates.Date(row.reset, "monthDayTimeZone") : undefined),
     row.spending ? spending(row.spending, dates) : null,
-    usageHistory(row, label, panel, rates),
-    activity(row.label, panel, { line, muted, micro, metric, track }),
+    ui.box(divider),
+    usage,
+    usage ? ui.box(divider) : null,
+    activity(row.label, panel, { muted, micro, metric, track }),
   ])
 }
 
@@ -387,57 +395,102 @@ function resetLabel(time) {
   return !time ? "Reset unknown" : time === "Reset due" ? time : "Resets in " + time
 }
 
-function mistralGroup(reset, dates, children) {
-  return ui.col({ key: "mistral-budgets", w: "full" }, [
-    ui.row({ w: "full", px: 6, pt: 12, gap: 6, align: "center", help: dates.Date(reset, "monthDayTimeZone") }, [
-      ui.icon(logos.Mistral, { size: 18, color: "icon-base" }),
-      ui.text("Mistral", { ...line, weight: "medium", grow: 1 }),
-      ui.text(resetLabel(resetTime(reset)), { ...muted, tabular: true, shrink: true, minW: 0, wrap: true, textAlign: "end" }),
-    ]),
-    ...children,
+// Right-align the same columns across providers. In a narrow panel the
+// countdown moves below the period, leaving room for the comparison bar.
+function cell(text, w, style) {
+  return ui.row({ w, justify: "end", align: "center", shrink: false }, [
+    ui.text(text, { ...style, tabular: true, noWrap: true }),
   ])
 }
 
+function comparison(remaining, width, color) {
+  const amount = Math.round(width * remaining / 100)
+  const fill = remaining === 100 ? width : Math.min(width - 1, Math.max(2, amount))
+  return ui.box({ w: width, h: 3, radius: 1.5, fill: "surface-3", shrink: false },
+    remaining > 0 ? [ui.box({ w: fill, h: 3, radius: 1.5, fill: color || "icon-base", opacity: 0.8 })] : [])
+}
+
 function allowance(row, name, number, current, open, panel, toggle) {
-  const { dates, width, shared } = panel
-  const title = name === "Gemini" ? "Gemini Ultra" : name
+  const { dates, checked, shared, narrow, bar } = panel
   const suffix = name === "Gemini" ? "Monthly" : row.label.slice(name.length).trim()
-  const period = number ? (suffix || "Plan") + " " + number : suffix === "weekly" ? "Weekly" : suffix
+  const period = number ? (suffix || "Plan") + " " + number : suffix === "weekly" ? "Weekly" : suffix || "Plan"
+  const label = row.label + (number ? " " + number : "")
+  if (row.status) return ui.row({ key: label, w: "full", px: 10, py: 7, gap: 6, align: "center" }, [
+    suffix && name !== "Gemini" ? ui.text(period, line) : null,
+    ui.text(row.status, { ...muted, grow: 1, minW: 0, shrink: true, wrap: true }),
+  ])
+
   const time = resetTime(row.reset)
   const exact = row.reset ? dates.Date(row.reset, "monthDayTimeZone") : ""
-  const narrow = !shared && width < 285
-  const stacked = !open && width < 232
-  const identity = shared ? [ui.text(period, line)] : [
-    ui.icon(logos[name], { size: 18, color: open ? "icon-base" : "icon-weak" }),
-    ui.text(title, { ...line, weight: "medium", shrink: width < 186, minW: 0, truncate: true }),
-    period && (!stacked || row.status) ? ui.text(period, { ...muted, shrink: true, minW: 0, truncate: true }) : null,
-  ]
-  if (row.status) return ui.col({ w: "full", px: 6, py: 12, gap: 4, fill: open ? "surface-1" : undefined, radius: 6 }, [
-    ui.row({ w: "full", gap: 6, align: "center" }, identity),
-    ui.text(row.status, { ...muted, wrap: true, w: "full" }),
-  ])
-  const value = percent(row.remaining)
-  const label = row.label + (number ? " " + number : "")
   const countdown = resetLabel(time)
+  const value = percent(row.remaining)
+  const rates = pace(row, checked, dates)
+  const cue = rates.status ? " · " + rates.status : ""
   const summary = ui.col({
-    role: "button", focusable: true, w: "full", my: 6, py: 6, px: 6, gap: 8, radius: 6,
-    hover: "surface-hover", press: "surface-press", onPress: toggle,
-    label: (open ? "Collapse " : "Expand ") + label + ", " + value + " left, " + countdown + (current ? ", current provider" : ""),
-    help: (current ? "Current provider · " : "") + (exact ? "Resets " + exact : row.label),
+    role: "button", focusable: true, w: "full", py: 7, px: 10, gap: 2, radius: 6,
+    hover: "surface-hover", press: "surface-press", hoverTransition: 0.14, onPress: toggle,
+    label: (open ? "Collapse " : "Expand ") + label + ", " + value + " left, " + countdown + cue + (current ? ", current provider" : ""),
+    help: (current ? "Current provider · " : "") + (exact ? "Resets " + exact : row.label) + cue,
   }, [
     ui.row({ w: "full", align: "center", gap: 6 }, [
-      ...identity, ui.box({ grow: 1 }),
-      !open && !shared && !narrow ? ui.text(time || "—", { ...muted, tabular: true, help: countdown }) : null,
-      open ? null : ui.row({ w: 42, shrink: false, justify: "end" }, [
-        ui.text(value, { ...line, weight: "medium", tabular: true, noWrap: true }),
-      ]),
+      ui.text(period, { ...line, weight: open ? "medium" : "regular", grow: 1, shrink: true, minW: 0, wrap: true }),
+      !shared && !narrow ? cell(time || "—", 62, micro) : null,
+      bar ? comparison(row.remaining, bar, rates.color) : null,
+      cell(value, 40, { ...line, weight: "medium", color: rates.color === "status-danger" ? rates.color : "text-chrome" }),
       ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
     ]),
-    !open ? track(row.remaining) : null,
-    !open && narrow ? ui.text((stacked && period ? period + " · " : "") + countdown,
-      { ...muted, tabular: true, wrap: true, w: "full" }) : null,
+    narrow && !shared ? ui.text(countdown, { ...micro, tabular: true, w: "full", wrap: true }) : null,
   ])
-  return ui.col({ key: label, w: "full" }, [summary, open ? detail(row, label, panel) : null])
+  return ui.col({ key: label, w: "full", radius: 6, fill: open ? "surface-1" : undefined }, [
+    summary, open ? detail(row, label, panel, rates) : null,
+  ])
+}
+
+function provider(name, rows, current, primary, selected, panel, toggle) {
+  const ordered = current && primary ? [primary, ...rows.filter(row => row !== primary)] : rows
+  const budgets = ordered.filter(row => row.label === "Mistral Vibe" || row.label === "Mistral API")
+  const shared = budgets.length === 2 && budgets[0].reset && budgets[0].reset === budgets[1].reset
+    && budgets.every(row => !row.status)
+  const sharedOnly = shared && budgets.length === rows.length
+  const available = rows.some(row => !row.status)
+  const { width, bar, narrow, dates } = panel
+  const reset = shared ? budgets[0].reset : null
+  const countdown = reset ? ui.text(resetLabel(resetTime(reset)), {
+    ...micro, tabular: true, minW: 0, shrink: true, wrap: true, textAlign: "end", help: dates.Date(reset, "monthDayTimeZone"),
+  }) : null
+  const heading = ui.row({ w: "full", align: "center", minH: 20, gap: 6, pr: 10.5 }, [
+    ui.icon(logos[name], { size: 15, color: current ? "icon-base" : "icon-weak" }),
+    ui.text(name === "Gemini" ? "Gemini Ultra" : name, { ...line, weight: "medium", minW: 0, shrink: true, wrap: true }),
+    current && width >= 350 ? ui.text("Current", micro) : null,
+    ui.box({ grow: 1 }),
+    sharedOnly && !narrow ? countdown : available && !narrow ? ui.text(width < 300 ? "Reset" : "Resets in", micro) : null,
+    available && !narrow && !sharedOnly ? ui.box({ w: bar, shrink: false }) : null,
+    available ? cell("Left", 40, micro) : null,
+    available ? ui.box({ w: 12, shrink: false }) : null,
+  ])
+  function render(row, shared) {
+    const matches = rows.filter(other => other.label === row.label)
+    const number = matches.length > 1 ? matches.indexOf(row) + 1 : 0
+    return allowance(row, name, number, current, row === selected, { ...panel, shared }, () => toggle(row, number))
+  }
+  const children = []
+  for (const row of ordered) {
+    if (shared && row === budgets[1]) continue
+    if (children.length) children.push(ui.box(divider))
+    if (shared && row === budgets[0]) {
+      children.push(ui.col({ key: "mistral-budgets", w: "full" }, [
+        !sharedOnly ? ui.row({ w: "full", px: 10, pt: 6, align: "center", justify: "between", gap: 6 }, [
+          ui.text("Billing", micro), countdown,
+        ]) : null,
+        render(row, true), ui.box(divider), render(budgets[1], true),
+      ]))
+    } else children.push(render(row, false))
+  }
+  return ui.col({ key: "provider-" + name, w: "full", gap: 4 }, [
+    heading,
+    sharedOnly && narrow ? ui.row({ w: "full", pl: 21, pb: 2 }, [countdown]) : null,
+    ui.col({ ...frame, pad: 0.5 }, children),
+  ])
 }
 
 module.exports = plugin.defineWindow(ctx => {
@@ -553,7 +606,10 @@ module.exports = plugin.defineWindow(ctx => {
         refreshButton(state),
       ])
       const scope = session.id + ":" + active
-      const panel = { checked: state.checked, dates, width: Math.max(120, width - 2 * pad), server, state, changed, scope }
+      // The ledger adds 10px on both sides and half a pixel inside each border.
+      const inner = Math.max(120, width - 2 * pad - 21)
+      const bar = inner < 166 ? 0 : Math.min(112, Math.max(44, Math.round(inner * 0.22)))
+      const panel = { checked: state.checked, dates, width: inner, bar, narrow: inner < 268, server, state, changed, scope }
       const sections = []
       if (selection?.scope !== scope) selection = null
       const primary = lowest(state.rows.filter(row => active && row.label.startsWith(active)))
@@ -568,28 +624,13 @@ module.exports = plugin.defineWindow(ctx => {
       }
       for (const name of order) {
         const rows = state.rows.filter(row => row.label.startsWith(name))
-        const ordered = name === active && primary ? [primary, ...rows.filter(row => row !== primary)] : rows
-        const budgets = ordered.filter(row => row.label === "Mistral Vibe" || row.label === "Mistral API")
-        const shared = budgets.length === 2 && budgets[0].reset && budgets[0].reset === budgets[1].reset
-          && budgets.every(row => !row.status)
-        const renderRow = (row, layout) => {
-          const matches = rows.filter(other => other.label === row.label)
-          const number = matches.length > 1 ? matches.indexOf(row) + 1 : 0
-          return allowance(row, name, number, name === active, row === selected, layout, () => toggle(row, number))
-        }
-        for (const row of ordered) {
-          if (shared && row === budgets[1]) continue
-          if (sections.length) sections.push(ui.box({ w: "full", h: 0.5, fill: "border-weak" }))
-          sections.push(shared && row === budgets[0]
-            ? mistralGroup(row.reset, dates, budgets.map(item => renderRow(item, { ...panel, shared: true })))
-            : renderRow(row, panel))
-        }
+        if (rows.length) sections.push(provider(name, rows, name === active, primary, selected, panel, toggle))
       }
       return ui.col({ key: "quota-details", w: "full", h: "full", pt: props.placement === "mobile" ? 0 : 6 }, [
         ui.col({ key: "quota-scroll", w: "full", grow: 1, minH: 0, shrink: true, scrollY: true }, [
-          ui.col({ w: "full", px: pad - 6, pt: 2, gap: 2, pb: 12 }, sections),
+          ui.col({ w: "full", px: pad, pt: 10, gap: 10, pb: 18 }, sections),
         ]),
-        ui.box({ w: "full", h: 0.5, fill: "border-weak", shrink: false }),
+        ui.box(divider),
         ui.row({ w: "full", align: "center", pl: pad, pr: pad - 6, py: 6, gap: 6, shrink: false }, [
           ui.text(updated, { ...muted, grow: 1, shrink: true, minW: 0, truncate: true }),
           refreshButton(state),

@@ -33,16 +33,16 @@ function totals(resource, provider) {
 
 module.exports = function activity(label, panel, styles) {
   const { checked, server, state, dates, changed } = panel
-  const { line, muted, micro, metric, track } = styles
+  const { muted, micro, metric, track } = styles
   const [provider, title] = providers[label.split(" ")[0]]
   const open = state.activity === provider
   const scope = "All " + title + " activity on this OpenCode server, across projects and accounts."
   const header = ui.row({
     role: "button", focusable: true, label: (open ? "Hide" : "Show") + " OpenCode activity for " + provider,
-    w: "full", py: 5, gap: 6, align: "center", radius: 4, hover: "surface-hover", press: "surface-press", help: scope,
+    w: "full", py: 5, gap: 6, align: "center", radius: 6, hoverTransition: 0.14, hover: "surface-hover", press: "surface-press", help: scope,
     onPress: () => { state.activity = open ? null : provider; changed.Fire() },
   }, [
-    ui.text("OpenCode activity", { ...line, weight: "medium", grow: 1, shrink: true, minW: 0, wrap: true }),
+    ui.text("OpenCode activity", { ...muted, color: "text-chrome", weight: "medium", grow: 1, shrink: true, minW: 0, wrap: true }),
     ui.text(panel.width < 210 ? "7 days" : "Last 7 days", micro),
     ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
   ])
@@ -91,5 +91,5 @@ module.exports = function activity(label, panel, styles) {
       if (now.cached) body.push(metric("Cache reads", compact(now.cached), number(now.cached) + " cached tokens"))
     }
   }
-  return ui.col({ key: "activity", w: "full", gap: 8 }, body)
+  return ui.col({ key: "activity", w: "full", gap: 6, pb: 4 }, body)
 }
