@@ -89,7 +89,7 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
     CreateSignal: () => ({ Fire() {} }),
   })
   const badge = (props = {}) => indicator.render({}, { sessionId: "chat", active: true, ...props })
-  session = { id: "chat", serverId: "mini", providerId: "openai" }
+  session = { id: "chat", serverId: "server-a", providerId: "openai" }
   expect(badge().label).toContain("Checking quotas")
   await pending
   session = null
@@ -99,7 +99,7 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
     details: (sessionId = "chat", width = 440) => panel.render({}, { sessionId, width }),
     fail: () => { offline = true },
     replace: (next: object[]) => { rows = next },
-    route: (providerId: string, usageProviderId?: string, serverId = "mini") => {
+    route: (providerId: string, usageProviderId?: string, serverId = "server-a") => {
       session = { id: "chat", serverId, providerId, usageProviderId }
     },
   }
@@ -521,7 +521,7 @@ test("activity loads only on demand and compares adjacent weeks of the routed se
   press(details(), "Show OpenCode activity")
   const panel = details()
   expect(reads).toEqual([checked, checked - week].map(end => [
-    `/api/experimental/session/stats?from=${end - week}&to=${end}&tools=none`, checked, "mini",
+    `/api/experimental/session/stats?from=${end - week}&to=${end}&tools=none`, checked, "server-a",
   ]))
   const activity = nodes(panel).find(item => item.key === "activity")
   expect(texts(activity)).toEqual([
