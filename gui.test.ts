@@ -174,7 +174,7 @@ test("the summary explains the gap to even pace and keeps history collapsed unti
     expect(nodes(panel).some(n => n.key === "history")).toBe(false)
   }
   press(narrow(), "Show usage history")
-  expect(texts(details())).toContain("83% left")
+  expect(texts(details()).join(" ")).not.toMatch(/Last time at this point|83% left/)
   expect(texts(details())).toContain("Using")
   expect(texts(details())).toContain("Budget")
   expect(texts(details()).join(" ")).not.toMatch(/Since first check|pts? used|Last 3h/)
@@ -589,19 +589,20 @@ test("a tiny allowance stays visible and a flat history needs no graph", async (
   expect(nodes(panel).some(item => item.key === "history")).toBe(false)
 })
 
-test("history needs a rate, a comparison or a chart", async () => {
+test("history needs a rate or a chart even when a previous balance is available", async () => {
   const checked = Date.now()
   const history = [3, 2, 1, 0].map(i => ({ checked: checked - i * 900000, remaining: 0 }))
-  const row = { label: "ChatGPT weekly", remaining: 0, reset: checked + 86400000, history }
+  const row = { label: "ChatGPT weekly", remaining: 0, reset: checked + 86400000, previousRemaining: 0, history }
   const { route, details, replace, tick, finish } = await windowFixture([row], checked)
   route("openai")
   expect(texts(details())).not.toContain("Usage history")
   expect(texts(details())).toContain("OpenCode activity")
-  replace([{ ...row, previousRemaining: 0 }])
+  replace([{ ...row, history: history.map((sample, i) => ({ ...sample, remaining: 3 - i })) }])
   tick()
   await finish()
   press(details(), "Show usage history")
-  expect(texts(details())).toContain("Last time at this point")
+  expect(nodes(details()).some(item => item.key === "history")).toBe(true)
+  expect(texts(details())).not.toContain("Last time at this point")
   replace([row])
   tick()
   await finish()
@@ -672,7 +673,7 @@ test("activity loads only on demand and compares adjacent weeks of the routed se
   const checked = Date.now()
   const week = 7 * 86400000
   const { route, details, reads, stats, finish } = await windowFixture([
-    { label: "ChatGPT weekly", remaining: 66, previousRemaining: 0 },
+    { label: "ChatGPT weekly", remaining: 66, reset: checked + week / 2 },
   ], checked)
   route("openai")
   const model = (id, steps, providerID = "openai") => ({
@@ -681,7 +682,7 @@ test("activity loads only on demand and compares adjacent weeks of the routed se
   stats[0].json.models = [model("fast", 4), model("slow", 5), model("fast", 7), model("other", 100, "mistral")]
   stats[1].json.models = [model("fast", 42)]
   press(details(), "Show usage history")
-  expect(texts(details())).toContain("0% left")
+  expect(texts(details())).toContain("Using")
   expect(reads).toEqual([])
   press(details(), "Show OpenCode activity")
   const panel = details()
@@ -778,7 +779,7 @@ test("an isolated overnight check keeps the morning curve without overlapping to
     expect(plot?.label).toContain("80% to 76%")
     expect(plot.shapes.find(shape => shape.kind === "polyline").points).toHaveLength(8)
     expect(texts(panel).join(" ")).not.toMatch(/Since first check|Last 1h 30m|pts? used/)
-    expect(texts(panel)).toContain("82% left")
+    expect(texts(panel)).not.toContain("82% left")
     expect(texts(panel)).not.toContain("View 24h")
   }
 })

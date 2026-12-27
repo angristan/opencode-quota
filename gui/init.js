@@ -330,9 +330,9 @@ function usageHistory(row, label, panel, rates) {
   const { state, changed, scope } = panel
   const { using, budget, help } = rates
   const open = state.history?.scope === scope && state.history.label === label
-  const hasMetrics = using || budget || row.previousRemaining != null
-  const plots = open || !hasMetrics ? historyPlots(row.history) : null
-  if (!hasMetrics && !plots) return null
+  const hasRates = using || budget
+  const plots = open || !hasRates ? historyPlots(row.history) : null
+  if (!hasRates && !plots) return null
   const header = ui.row({
     ...button, w: "full", gap: 6, px: 0, label: (open ? "Hide" : "Show") + " usage history for " + label,
     onPress: () => { state.history = open ? null : { scope, label }; changed.Fire() },
@@ -345,8 +345,6 @@ function usageHistory(row, label, panel, rates) {
     header,
     using ? metric("Using", using, help) : null,
     budget ? metric("Budget", budget, "Percentage points available at a steady pace until reset.") : null,
-    row.previousRemaining != null ? metric("Last time at this point", percent(row.previousRemaining) + " left",
-      "Remaining quota at about this point in the previous window.") : null,
     plots ? history(row, panel, plots) : null,
   ])
 }
