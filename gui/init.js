@@ -7,8 +7,10 @@ const muted = { size: 12, weight: "regular", lineHeight: 16, tracking: -0.02, co
 const micro = { size: 11, weight: "regular", lineHeight: 14, tracking: 0.02, color: "text-muted" }
 const button = {
   role: "button", focusable: true, align: "center",
-  hover: "surface-hover", press: "surface-press", hoverTransition: 0.14, radius: 6, h: 26, px: 6,
+  hover: "surface-hover", press: "surface-press", hoverTransition: 0.14, radius: 6, px: 6,
 }
+// Extend the hover into the gutter while keeping both ends aligned with the metrics.
+const disclosure = { ...button, mx: -button.px, py: 5, gap: 6 }
 
 const divider = { w: "full", h: 0.5, fill: "border-weak", shrink: false }
 const frame = { w: "full", radius: 6, border: "border-weak", borderWidth: 0.5, fill: "bg-base" }
@@ -343,14 +345,14 @@ function usageHistory(row, label, panel, rates) {
   const plots = open || !hasRates ? historyPlots(row.history) : null
   if (!hasRates && !plots) return null
   const header = ui.row({
-    ...button, w: "full", gap: 6, px: 0, label: (open ? "Hide" : "Show") + " usage history for " + label,
+    ...disclosure, label: (open ? "Hide" : "Show") + " usage history for " + label,
     onPress: () => { state.history = open ? null : { scope, label }; changed.Fire() },
   }, [
     ui.text("Usage history", { ...muted, weight: "medium", color: "text-chrome", grow: 1, shrink: true, minW: 0 }),
     ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
   ])
   if (!open) return header
-  return ui.col({ key: "usage-history", w: "full", gap: 5, pb: 4 }, [
+  return ui.col({ key: "usage-history", w: "full", align: "stretch", gap: 5, pb: 4 }, [
     header,
     using ? metric("Using", using, help) : null,
     budget ? metric("Budget", budget, "Percentage points available at a steady pace until reset.") : null,
@@ -365,7 +367,7 @@ function detail(row, label, panel, rates) {
   const help = target == null ? undefined : "Target remaining if you spread usage evenly from " +
     (knownWindow ? "the start of the window" : "the first check") + " until reset."
   const usage = usageHistory(row, label, panel, rates)
-  return ui.col({ w: "full", px: 10, pb: 5, gap: 4 }, [
+  return ui.col({ w: "full", align: "stretch", px: 10, pb: 5, gap: 4 }, [
     meter(row.remaining, target, width, knownWindow),
     status || target != null ? ui.row({ w: "full", align: "center", gap: 5, pb: 2, help }, [
       color ? ui.box({ w: 6, h: 6, radius: 3, fill: color, shrink: false }) : null,
@@ -378,7 +380,7 @@ function detail(row, label, panel, rates) {
     ui.box(divider),
     usage,
     usage ? ui.box(divider) : null,
-    activity(row.label, panel, { muted, micro, metric, track }),
+    activity(row.label, panel, { muted, micro, metric, track, disclosure }),
   ])
 }
 
@@ -539,7 +541,7 @@ module.exports = plugin.defineWindow(ctx => {
   }, 60000)
 
   function refreshButton(state) {
-    return ui.row({ ...button, key: "refresh", label: "Refresh quotas", help: "Refresh quotas",
+    return ui.row({ ...button, h: 26, key: "refresh", label: "Refresh quotas", help: "Refresh quotas",
       onPress: () => { refresh(state, true); changed.Fire() } }, [
       ui.icon("refresh", { size: 14, color: state.pending ? "icon-base" : "icon-weak" }),
     ])

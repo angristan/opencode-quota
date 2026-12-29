@@ -402,6 +402,22 @@ test("compact hover covers the allowance and track without changing the spacing 
   }
 })
 
+test("detail hover extends past the labels and chevrons without shifting them", async () => {
+  const { route, details } = await windowFixture()
+  route("google-ai-plan")
+  for (const section of ["usage history", "OpenCode activity"]) {
+    for (const action of ["Show", "Hide"]) {
+      const panel = details("chat", 260)
+      const label = action + " " + section
+      const row = nodes(panel).find(item => item.label?.startsWith(label))
+      expect(row).toMatchObject({ hover: "surface-hover", press: "surface-press", px: 6, mx: -6 })
+      expect(row.w).toBeUndefined()
+      expect(nodes(panel).find(item => item.children?.includes(row)).align).toBe("stretch")
+      press(panel, label)
+    }
+  }
+})
+
 test("Mistral shares only exact billing resets and keeps each window selectable", async () => {
   const checked = Date.now()
   const reset = checked + 2 * 86400000
