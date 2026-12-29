@@ -2,7 +2,7 @@
 
 ChatGPT, Gemini Ultra and Mistral quotas in [OpenCode](https://opencode.ai/) v2 (Web and Desktop).
 
-Click `///` next to the context counter for reset times and usage history. Each bar shows how much quota is left. Expand an allowance to see how your usage compares with a steady pace until reset. The vertical tick marks the target balance.
+Click the quota indicator next to the context counter for reset times and usage history. Each bar shows how much quota is left. Expand an allowance to see how your usage compares with a steady pace until reset. The vertical tick marks the target balance.
 
 <p align="center">
   <img src="docs/history.png" width="360" alt="Dark mode preview with sample ChatGPT weekly quota and usage history">
@@ -26,6 +26,8 @@ Add the plugin to `~/.config/opencode/opencode.json`:
 ```
 
 Enable **Subscription quota** in Settings → Extensions → Plugins.
+
+Turn on **Show provider logo** there to replace `///` next to the percentage with the current provider’s logo. Compact headers and the Quota tab always show `///`.
 
 Gemini uses your Google AI Plan login. Mistral uses your API key for both Vibe and API budgets.
 

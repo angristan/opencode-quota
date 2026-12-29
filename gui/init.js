@@ -501,6 +501,7 @@ module.exports = plugin.defineWindow(ctx => {
   const layout = ctx.GetService("Layout")
   const dates = ctx.GetService("I18n")
   const theme = ctx.GetService("Theme")
+  const providerLogo = ctx.GetService("Store").Value("provider-logo", false)
   const changed = ctx.CreateSignal()
   let current = null
   let selection = null
@@ -547,6 +548,16 @@ module.exports = plugin.defineWindow(ctx => {
     ])
   }
 
+  ctx.AddSetting({
+    id: "provider-logo", title: "Show provider logo",
+    description: "Show the provider logo next to the quota percentage in the session header.",
+    keywords: "quota header icon slashes",
+    render: view => ui.switch({
+      key: "quota-provider-logo", label: "Show provider logo", checked: providerLogo.Get(),
+      onChange: view.Handler(event => providerLogo.Set(event.checked === true)),
+    }),
+  })
+
   ctx.AddSlot({
     // OpenCode places the native context counter at order 10.
     id: "quota-indicator", at: "session.header", order: 9,
@@ -565,7 +576,9 @@ module.exports = plugin.defineWindow(ctx => {
       return ui.row({ ...button, h: 28, radius: 6, gap: 6, label, help: label + reset + " · Open quota details",
         onPress: () => layout.OpenPanel("details", { sessionId: session.id }),
       }, [
-        slashes(theme, best?.remaining),
+        !props.compact && providerLogo.Get()
+          ? ui.icon(logos[name], { size: 15, color: "icon-base" })
+          : slashes(theme, best?.remaining),
         // Match Context's rolling digits. The host lifts text-faint to muted in light mode.
         props.compact ? null : ui.metric({
           key: "quota-" + (best?.label || name), text, value: best?.remaining ?? 0, animate: !!best,

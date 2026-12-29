@@ -23,13 +23,14 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
     text: (text, props) => ({ text, ...props }),
     metric: props => ({ kind: "metric", ...props }),
     icon: (icon, props) => ({ icon, ...props }),
+    switch: props => ({ kind: "switch", ...props }),
     canvas: props => ({ kind: "canvas", ...props }),
     box: (props, children) => ({ ...props, children }),
     row: (props, children) => ({ ...props, children }),
     col: (props, children) => ({ ...props, children }),
   }
   const module = { exports: null as any }
-  let panel, indicator, tick, pending
+  let panel, indicator, setting, tick, pending
   let session: { id: string; serverId: string; providerId?: string; usageProviderId?: string } | null = null
   const opened = []
   let offline = false
@@ -56,6 +57,10 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
   })
   module.exports({
     GetService: name => ({
+      Store: { Value: (name, value) => {
+        expect(name).toBe("provider-logo")
+        return { Get: () => value, Set: next => { value = next } }
+      } },
       Theme: { Resolve: token => token === "icon-base" ? "#ccccccff" : "#000000ff" },
       Sessions: { Routed: () => session },
       Layout: { OpenPanel: id => opened.push(id) },
@@ -72,6 +77,7 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
         return { ok: true, json: { output: { checked, rows } } }
       } },
     })[name],
+    AddSetting: spec => { setting = spec },
     AddSlot: spec => {
       expect(spec.at).toBe("session.header")
       expect(indicator).toBeUndefined()
@@ -95,6 +101,7 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
   session = null
   return { calls, tick, opened, stats, reads, finish: () => pending,
     badge,
+    logoSwitch: () => setting.render({ Handler: fn => fn }),
     tab: (sessionId = "chat") => panel.label({}, { sessionId }),
     details: (sessionId = "chat", width = 440) => panel.render({}, { sessionId, width }),
     fail: () => { offline = true },
@@ -298,6 +305,26 @@ test("the header and tab light three slashes from left to right with remaining q
     expect(badge({ compact: true }).children[0]).toEqual(icon)
   }
   expect(tab("previous").children[0].shapes.map(shape => shape.kind)).toEqual(["circle", "circle", "circle"])
+  expect(calls).toHaveLength(1)
+})
+
+test("the provider logo switch replaces only the full header slashes and follows the session", async () => {
+  const { route, badge, tab, logoSwitch, calls } = await windowFixture([{ label: "ChatGPT weekly", remaining: 62 }])
+  route("openai")
+  const slashes = badge().children[0]
+  expect(logoSwitch()).toMatchObject({ kind: "switch", checked: false })
+  logoSwitch().onChange({ checked: true })
+  expect(logoSwitch().checked).toBe(true)
+  expect(badge().children[0]).toMatchObject({ icon: "quota-openai", size: 15, color: "icon-base" })
+  expect(badge().children[1].text).toBe("62%")
+  expect(badge({ compact: true }).children[0]).toEqual(slashes)
+  expect(tab().children[0]).toEqual(slashes)
+  route("google-ai-plan")
+  expect(badge().children[0].icon).toBe("quota-google-ai-plan")
+  route("mistral")
+  expect(badge().children[0].icon).toBe("quota-mistral")
+  logoSwitch().onChange({ checked: false })
+  expect(badge().children[0]).toEqual(tab().children[0])
   expect(calls).toHaveLength(1)
 })
 

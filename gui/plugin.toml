@@ -5,3 +5,13 @@ contract = "1.22"
 description = "Remaining allowances and reset times for ChatGPT, Gemini and Mistral."
 entry = "init.js"
 capabilities = ["server-rpc"]
+
+[[stores]]
+name = "provider-logo"
+scope = "global"
+
+[[settings_search]]
+id = "provider-logo"
+page = "plugins"
+title = "Show provider logo"
+keywords = "quota header icon slashes"
