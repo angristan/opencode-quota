@@ -534,6 +534,16 @@ module.exports = plugin.defineWindow(ctx => {
     return current
   }
 
+  server.OnEvent("credential.switched").Connect(event => {
+    if (!current || event.serverId !== current.server) return
+    const data = event.data?.data ?? event.data
+    if (data?.integrationID !== "google-ai-plan" && data?.integrationID !== "mistral") return
+    // Replace the state so a pending read for the previous account can't overwrite the new one.
+    current = null
+    stateFor(event.serverId)
+    changed.Fire()
+  })
+
   setInterval(() => {
     if (current) {
       refresh(current, false)

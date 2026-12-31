@@ -33,6 +33,7 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
   let panel, indicator, setting, tick, pending
   let session: { id: string; serverId: string; providerId?: string; usageProviderId?: string } | null = null
   const opened = []
+  const listeners = new Map<string, (event: object) => void>()
   let offline = false
   const calls = []
   const reads = []
@@ -68,14 +69,18 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
         Date: (ms, style) => `${style}:${ms}`,
         Number: (value, fmt) => new Intl.NumberFormat("en-US", { ...fmt, maximumFractionDigits: fmt?.maxFraction }).format(value),
       },
-      Server: { Resource: (path, version, options) => {
-        reads.push([path, version, options.server])
-        return stats[path.includes("&to=" + checked + "&") ? 0 : 1]
-      }, RpcAsync: async (id, method, input, options) => {
-        calls.push([id, method, input.refresh, options.server])
-        if (offline) throw new Error("offline")
-        return { ok: true, json: { output: { checked, rows } } }
-      } },
+      Server: {
+        OnEvent: type => ({ Connect: fn => listeners.set(type, fn) }),
+        Resource: (path, version, options) => {
+          reads.push([path, version, options.server])
+          return stats[path.includes("&to=" + checked + "&") ? 0 : 1]
+        },
+        RpcAsync: async (id, method, input, options) => {
+          calls.push([id, method, input.refresh, options.server])
+          if (offline) throw new Error("offline")
+          return { ok: true, json: { output: { checked, rows } } }
+        },
+      },
     })[name],
     AddSetting: spec => { setting = spec },
     AddSlot: spec => {
@@ -100,6 +105,7 @@ async function windowFixture(plan?: object[], checked = Date.now(), extra?: obje
   await pending
   session = null
   return { calls, tick, opened, stats, reads, finish: () => pending,
+    switched: (data: object, serverId = "server-a") => listeners.get("credential.switched")?.({ serverId, data }),
     badge,
     logoSwitch: () => setting.render({ Handler: fn => fn }),
     tab: (sessionId = "chat") => panel.label({}, { sessionId }),
@@ -133,6 +139,38 @@ test("the header and right panel share scheduled and manual refreshes", async ()
   tick()
   await finish()
   expect(calls.map(c => c[2])).toEqual([false, true, false])
+})
+
+test("Google sign-in refreshes the header and panel without waiting for a timer", async () => {
+  const { badge, details, route, switched, calls, replace, finish } = await windowFixture([], Date.now(), [
+    { label: "Gemini Ultra", status: "Sign in again" },
+  ])
+  route("google-ai-plan")
+  expect(texts(details())).toContain("Sign in again")
+  switched({ integrationID: "google-ai-plan" }, "server-b")
+  switched({ integrationID: "unrelated" })
+  await finish()
+  expect(calls).toHaveLength(1)
+
+  replace([{ label: "Gemini Ultra", remaining: 0 }])
+  switched({ data: { integrationID: "google-ai-plan" } })
+  expect(badge().label).toContain("Checking quotas")
+  await finish()
+  expect(badge().label).toBe("Gemini Ultra · 0% left")
+  expect(texts(details())).not.toContain("Sign in again")
+  expect(calls).toHaveLength(2)
+})
+
+test("a switch during a refresh discards the previous account's balance", async () => {
+  const { badge, route, tick, switched, replace, finish } = await windowFixture()
+  route("mistral")
+  tick()
+  await Promise.resolve()
+  replace([{ label: "Mistral Vibe", remaining: 62 }])
+  switched({ integrationID: "mistral" })
+  expect(badge().label).toContain("Checking quotas")
+  await finish()
+  expect(badge().label).toBe("Mistral Vibe · 62% left")
 })
 
 test("the panel can load independently of a supported header provider", async () => {
