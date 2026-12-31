@@ -94,7 +94,10 @@ async function remote(id: Provider, credential: Credential, request: typeof fetc
       if (window) rows.push(mistralRow("Mistral Vibe " + name, vibe, window))
     }
     return rows
-  } catch {
+  } catch (error) {
+    // OpenCode 2.7 reports Google refresh failures through the same authorization error type.
+    if (google && error instanceof Error && error.message.startsWith("Your Google AI Ultra plan sign-in expired."))
+      return fail("Sign in again")
     // Network errors and upstream bodies can contain account and request details.
     return fail("Unavailable")
   }

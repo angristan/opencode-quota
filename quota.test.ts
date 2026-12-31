@@ -118,6 +118,20 @@ test("keeps Mistral percentages without guessing missing currency or invalid amo
   }
 })
 
+test("prompts only Gemini to sign in again when OpenCode reports an expired Google login", async () => {
+  const expired = new Error("Your Google AI Ultra plan sign-in expired. Run /connect to sign in with Google again.")
+  const rows = await collect(async () => { throw expired })
+  expect(rows.slice(1)).toEqual([
+    { label: "Gemini Ultra", status: "Sign in again" },
+    { label: "Mistral", status: "Unavailable" },
+  ])
+})
+
+test("keeps Google connectivity failures separate from expired sign-ins", async () => {
+  const rows = await collect(async () => { throw new Error("Couldn't reach Google. Check your connection and try again.") })
+  expect(rows[1]).toEqual({ label: "Gemini Ultra", status: "Unavailable" })
+})
+
 test("isolates provider failures and discards private diagnostics", async () => {
   const rows = await collect(async id => {
     if (id === "google-ai-plan") throw new Error("private diagnostic")
